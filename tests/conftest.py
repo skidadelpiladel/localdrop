@@ -21,7 +21,7 @@ HOST_HEADER = "127.0.0.1:8000"
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path) -> Settings:
     """Fast, quiet, loopback-only settings with the sweeper effectively paused."""
     return Settings(
         host="127.0.0.1",
@@ -29,6 +29,7 @@ def settings() -> Settings:
         mdns_enabled=False,
         log_level="WARNING",
         sweep_interval_seconds=3600.0,
+        transfer_root=str(tmp_path / "transfers"),
     )
 
 

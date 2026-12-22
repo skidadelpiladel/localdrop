@@ -5,8 +5,8 @@ the initial foundation: a dark, responsive device-presence dashboard with
 WebSocket updates, heartbeat-based staleness detection, and mDNS service
 advertisement.
 
-> File transfer is **not** implemented in this milestone. There are no upload,
-> download, or transfer endpoints yet.
+> HTTP transfer endpoints require receiver approval before upload. Transfer state
+> is in-memory and is lost when the server restarts.
 
 ## Requirements
 
@@ -151,6 +151,16 @@ advertisement, pass `--no-mdns` or set `LOCALDROP_MDNS=false`.
 - `POST /api/device/name` — set the calling session's display name; requires
   the session cookie and `X-CSRF-Token`.
 - `GET /api/lan` — LAN URLs when bound off-loopback; empty on loopback.
+- `POST /api/transfers` — authenticated sender creates an offer with receiver
+  device ID, filename, and exact byte size.
+- `GET /api/transfers/{id}` — intended receiver inspects an offer.
+- `POST /api/transfers/{id}/approve` or `/reject` — receiver decides the offer.
+- `PUT /api/transfers/{id}/upload` — sender streams raw request-body bytes after
+  approval; the server enforces offered size while reading and publishes only
+  an exact-size upload.
+- `POST /api/transfers/{id}/cancel` — sender cancels before upload.
+- `GET /api/transfers/{id}/download` — intended receiver downloads a completed
+  file as `application/octet-stream`.
 - `GET /ws` — presence WebSocket; requires the session cookie and a matching
   same-origin `Origin` header.
 - `GET /static/*` — CSS, JS, and favicon.
@@ -219,10 +229,10 @@ rate-limited upgrades close with `4429`.
 - All server data is rendered in the DOM with `textContent`, never `innerHTML`.
 - CSP (`default-src 'self'`), `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, COOP/CORP, and `no-store` on API responses.
-- Static file serving rejects traversal attempts; future file writes must go
-  through `localdrop.transfers.storage.StorageRoot`.
-- Files are never executed. Future transfers will require an unpredictable
-  transfer ID plus explicit receiver approval.
+- Static file serving rejects traversal attempts; transfer writes go through
+  `localdrop.transfers.storage.StorageRoot`.
+- Files are never executed. Transfers use unpredictable IDs, require explicit
+  receiver approval, and are authorized by the session owner as well as ID.
 - Cookies are not marked `Secure` because local-network traffic is plain HTTP.
 
 ## Building and packaging
@@ -264,12 +274,12 @@ Development only: `pytest`, `httpx`, `ruff`.
 
 ## Known limitations
 
-- File transfer, uploads, downloads, queues, and QR pairing are not implemented.
+- Transfer endpoints are implemented, but the browser interface, queues, and QR
+  pairing are not implemented.
 - Presence and sessions are in-memory only; a server restart forgets all devices,
   sessions, and CSRF tokens. Open dashboards recover by calling
   `POST /api/session` again.
-- `LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION` is configured now but has no effect
-  until transfer offers exist.
+- Transfers, offers, and approval state are in-memory and disappear on restart.
 - The rate limiter and session table are in-process only; run a single worker
   process. Forwarded headers such as `X-Forwarded-For` are not trusted.
 - Trusted LAN hostnames/IPs are resolved at startup. If interface addresses
@@ -282,16 +292,6 @@ Development only: `pytest`, `httpx`, `ruff`.
 - mDNS behavior is unit-tested with fakes. The test suite runs on Linux, Windows,
   and macOS via CI, but real multicast, firewall prompts, and local-network
   permissions have not been verified on every OS/network combination.
-
-## Next milestone
-
-Milestone 3: Transfer domain, safe storage, and quotas. Proposed scope:
-
-1. Transfer state machine, configurable transfer root, size/quota/expiry limits.
-2. Server-generated storage names, `.part` files, atomic rename, containment,
-   free-space checks, and startup/shutdown orphan cleanup.
-3. Tests for transitions, traversal/symlink/Windows-name safety, quotas,
-   expiry with a fake clock, and cleanup on all platforms.
 
 ## License
 

@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from localdrop.errors import StorageError, TransferError
 from localdrop.transfers.storage import StorageRoot
-from localdrop.transfers.validation import new_transfer_id, validate_filename
+from localdrop.transfers.validation import new_transfer_id, validate_filename, validate_transfer_id
 
 
 class TransferStatus(StrEnum):
@@ -45,6 +46,7 @@ class TransferManager:
         self.max_concurrent = max_concurrent
         self.max_storage_bytes = max_storage_bytes
         self.transfers: dict[str, Transfer] = {}
+        self.uploading: set[str] = set()
         self._lock = asyncio.Lock()
 
     async def offer(
@@ -55,9 +57,11 @@ class TransferManager:
             sender_id == receiver_id
             or not isinstance(size_bytes, int)
             or isinstance(size_bytes, bool)
-            or not 0 <= size_bytes <= self.max_file_size
+            or size_bytes < 0
         ):
             raise TransferError("invalid transfer offer")
+        if size_bytes > self.max_file_size:
+            raise TransferError("offered file exceeds configured size limit")
         async with self._lock:
             pending = sum(
                 t.status is TransferStatus.PENDING and t.receiver_id == receiver_id
@@ -90,6 +94,28 @@ class TransferManager:
             transfer.status = TransferStatus.APPROVED
             return transfer
 
+    async def inspect(self, transfer_id: str, receiver_id: str) -> Transfer:
+        async with self._lock:
+            transfer = self._owned(transfer_id, receiver_id, "receiver")
+            if transfer.status not in {TransferStatus.PENDING, TransferStatus.APPROVED}:
+                raise TransferError("transfer is no longer available")
+            return transfer
+
+    async def begin_upload(self, transfer_id: str, sender_id: str) -> Transfer:
+        async with self._lock:
+            transfer = self._owned(transfer_id, sender_id, "sender")
+            if transfer.status is not TransferStatus.APPROVED:
+                raise TransferError("transfer has not been approved")
+            if transfer_id in self.uploading:
+                raise TransferError("upload is already in progress")
+            self.uploading.add(transfer_id)
+            return transfer
+
+    async def upload_failed(self, transfer_id: str) -> None:
+        async with self._lock:
+            self.uploading.discard(transfer_id)
+            self.storage.discard(transfer_id)
+
     async def reject(self, transfer_id: str, receiver_id: str) -> Transfer:
         async with self._lock:
             transfer = self._owned(transfer_id, receiver_id, "receiver")
@@ -102,6 +128,8 @@ class TransferManager:
     async def cancel(self, transfer_id: str, sender_id: str) -> Transfer:
         async with self._lock:
             transfer = self._owned(transfer_id, sender_id, "sender")
+            if transfer_id in self.uploading:
+                raise TransferError("upload is in progress")
             if transfer.status not in {TransferStatus.PENDING, TransferStatus.APPROVED}:
                 raise TransferError("transfer cannot be cancelled")
             transfer.status = TransferStatus.CANCELLED
@@ -120,9 +148,25 @@ class TransferManager:
             except StorageError as exc:
                 raise TransferError("transfer file could not be finalized") from exc
             transfer.status = TransferStatus.COMPLETED
+            self.uploading.discard(transfer_id)
             return transfer
 
+    async def completed_file(self, transfer_id: str, receiver_id: str) -> tuple[Transfer, Path]:
+        async with self._lock:
+            transfer = self._owned(transfer_id, receiver_id, "receiver")
+            if transfer.status is not TransferStatus.COMPLETED:
+                raise TransferError("transfer is not complete")
+            path = self.storage.resolve(transfer.filename)
+            try:
+                valid = path.is_file() and path.stat().st_size == transfer.size_bytes
+            except OSError:
+                valid = False
+            if not valid:
+                raise TransferError("completed file is unavailable")
+            return transfer, path
+
     def _owned(self, transfer_id: str, actor_id: str, role: str) -> Transfer:
+        transfer_id = validate_transfer_id(transfer_id)
         transfer = self.transfers.get(transfer_id)
         expected = None if transfer is None else getattr(transfer, f"{role}_id")
         if expected != actor_id:

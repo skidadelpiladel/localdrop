@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt, StrictStr
 
 from localdrop import __version__
 from localdrop.config import Settings
@@ -31,6 +31,7 @@ from localdrop.errors import (
     DeviceNotFound,
     DiscoveryError,
     LocalDropError,
+    TransferError,
     ValidationError,
 )
 from localdrop.http_security import RateLimiter, SecurityMiddleware, SecurityPolicy
@@ -81,6 +82,12 @@ class NamePayload(BaseModel):
     """Body for ``POST /api/device/name``."""
 
     name: str = Field(max_length=256, description="Display name shown to other devices")
+
+
+class TransferOfferPayload(BaseModel):
+    receiver_id: StrictStr
+    filename: StrictStr
+    size_bytes: StrictInt
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -207,6 +214,20 @@ async def _shutdown(runtime: AppRuntime) -> None:
 
 
 def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
+    async def session_device(request: Request):
+        device = await runtime.manager.find_by_session(request.cookies.get(SESSION_COOKIE))
+        if device is None:
+            raise DeviceNotFound("no session for this request")
+        return device
+
+    def transfer_view(transfer: Any) -> dict[str, Any]:
+        return {
+            "id": transfer.id,
+            "filename": transfer.filename,
+            "size_bytes": transfer.size_bytes,
+            "status": transfer.status.value,
+        }
+
     @app.get("/", include_in_schema=False)
     async def index() -> Response:
         """Serve the dashboard without creating sessions or setting cookies."""
@@ -270,6 +291,82 @@ def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
         await runtime.hub.broadcast()
         return {"device": {**device.public_view(), "is_self": True}}
 
+    @app.post("/api/transfers", status_code=201)
+    async def create_transfer(request: Request, payload: TransferOfferPayload) -> dict[str, Any]:
+        sender = await session_device(request)
+        if await runtime.manager.get(payload.receiver_id) is None:
+            raise TransferError("receiver is unavailable")
+        transfer = await runtime.transfers.offer(
+            sender.device_id, payload.receiver_id, payload.filename, payload.size_bytes
+        )
+        return {"transfer": transfer_view(transfer)}
+
+    @app.get("/api/transfers/{transfer_id}")
+    async def inspect_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
+        receiver = await session_device(request)
+        transfer = await runtime.transfers.inspect(transfer_id, receiver.device_id)
+        return {"transfer": transfer_view(transfer)}
+
+    @app.post("/api/transfers/{transfer_id}/approve")
+    async def approve_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
+        receiver = await session_device(request)
+        transfer = await runtime.transfers.approve(transfer_id, receiver.device_id)
+        return {"transfer": transfer_view(transfer)}
+
+    @app.post("/api/transfers/{transfer_id}/reject")
+    async def reject_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
+        receiver = await session_device(request)
+        transfer = await runtime.transfers.reject(transfer_id, receiver.device_id)
+        return {"transfer": transfer_view(transfer)}
+
+    @app.post("/api/transfers/{transfer_id}/cancel")
+    async def cancel_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
+        sender = await session_device(request)
+        transfer = await runtime.transfers.cancel(transfer_id, sender.device_id)
+        return {"transfer": transfer_view(transfer)}
+
+    @app.put("/api/transfers/{transfer_id}/upload")
+    async def upload_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
+        sender = await session_device(request)
+        transfer = await runtime.transfers.begin_upload(transfer_id, sender.device_id)
+        content_length = request.headers.get("content-length")
+        try:
+            if content_length is not None:
+                try:
+                    if int(content_length) > transfer.size_bytes:
+                        raise TransferError("upload exceeds offered size")
+                except ValueError as exc:
+                    raise TransferError("invalid content length") from exc
+            stream = runtime.transfers.storage.open_temporary(transfer.id)
+            received = 0
+            try:
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > transfer.size_bytes:
+                        raise TransferError("upload exceeds offered size")
+                    stream.write(chunk)
+            finally:
+                stream.close()
+            if received != transfer.size_bytes:
+                raise TransferError("upload size does not match offer")
+            completed = await runtime.transfers.complete(transfer.id, sender.device_id)
+            return {"transfer": transfer_view(completed)}
+        except TransferError:
+            await runtime.transfers.upload_failed(transfer.id)
+            raise
+        except OSError as exc:
+            await runtime.transfers.upload_failed(transfer.id)
+            raise TransferError("upload storage is unavailable") from exc
+        except BaseException:
+            await runtime.transfers.upload_failed(transfer.id)
+            raise
+
+    @app.get("/api/transfers/{transfer_id}/download")
+    async def download_transfer(transfer_id: str, request: Request) -> Response:
+        receiver = await session_device(request)
+        transfer, path = await runtime.transfers.completed_file(transfer_id, receiver.device_id)
+        return FileResponse(path, filename=transfer.filename, media_type="application/octet-stream")
+
     @app.get("/api/lan", include_in_schema=False)
     async def lan_addresses() -> dict[str, Any]:
         """URLs another device on this network could use to reach the server."""
@@ -312,6 +409,15 @@ def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
         return JSONResponse(
             {"error": {"code": "no_session", "message": "open the dashboard to start a session"}},
             status_code=409,
+        )
+
+    @app.exception_handler(TransferError)
+    async def _transfer_conflict(_: Request, exc: TransferError) -> JSONResponse:
+        message = str(exc)
+        status = 413 if "exceeds" in message or "limit reached" in message else 409
+        return JSONResponse(
+            {"error": {"code": "transfer_conflict", "message": message}},
+            status_code=status,
         )
 
     @app.exception_handler(LocalDropError)

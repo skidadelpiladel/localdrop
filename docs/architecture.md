@@ -2,11 +2,9 @@
 
 ## Scope
 
-The initial 0.1 foundation is device presence plus the Milestone 2 network
-security baseline. It serves a dark dashboard, tracks browser sessions as
-devices, keeps presence current over WebSockets, and advertises the host via
-mDNS. File transfer is intentionally absent; only the validation and
-containment primitives transfer code will depend on are present.
+The 0.1 backend includes device presence, the Milestone 2 network security
+baseline, and secure HTTP transfer endpoints. Transfer and session state are
+in-memory; the browser transfer interface is not implemented.
 
 ## Module map
 
@@ -27,7 +25,8 @@ containment primitives transfer code will depend on are present.
 | `localdrop/websocket/handlers.py` | Connection hub, `/ws` endpoint, receive loop, sweeper. |
 | `localdrop/discovery/mdns.py` | Zeroconf registration for `_localdrop._tcp.local.`. |
 | `localdrop/transfers/validation.py` | Transfer IDs and cross-platform safe filenames. |
-| `localdrop/transfers/storage.py` | `StorageRoot.resolve` containment check. |
+| `localdrop/transfers/storage.py` | Contained temp-file handling and atomic publication. |
+| `localdrop/transfers/manager.py` | In-memory transfer ownership, limits, and lifecycle. |
 | `localdrop/static/` | Packaged dashboard HTML, CSS, vanilla JS, favicon. |
 | `scripts/smoke_installed.py` | Clean-venv installed-wheel smoke test. |
 | `tests/` | Pytest suite with fakes for clock, Zeroconf, and sockets. |
@@ -135,8 +134,8 @@ routing. Its checks run in a fixed order:
 Limits: `max_devices` caps tracked sessions/devices and returns
 `503 device_limit_reached`; `rate_limit_requests` /
 `rate_limit_window_seconds` drive the request limiter;
-`max_pending_offers_per_session` is validated and reserved for transfer offers
-in Milestone 3. Error responses from the security layer still receive the
+`max_pending_offers_per_session` caps pending offers per receiver. Error
+responses from the security layer still receive the
 standard hardening headers through `SecurityHeadersMiddleware`.
 
 ## Presence and heartbeat
@@ -208,19 +207,36 @@ if the OS hostname sanitises to nothing.
 Browsers cannot enumerate arbitrary mDNS services; the dashboard relies on a
 manually entered URL. Native tools (`avahi-browse`, `dns-sd`) can browse.
 
-## Transfer groundwork (not wired up)
+## HTTP transfers
 
-No upload/download route exists. The following primitives are implemented and
-tested so future endpoints start from safe defaults:
+Transfer operations use the session's server-side device ID for ownership; a
+transfer ID alone grants no access. Sender offers include the receiver device,
+validated filename, and exact byte count. Only that receiver can inspect,
+approve, reject, or download. Only the sender can upload after approval or
+cancel before upload. Mutations inherit centralized Host, Origin, session, and
+CSRF checks from `SecurityMiddleware`.
 
-- `new_transfer_id()` — 128-bit URL-safe token. Future authorization requires
-  knowledge of the ID **and** explicit receiver approval; IDs are never derived
-  from filenames or counters.
+Uploads stream raw request-body chunks into an exclusive `.part` file. The
+server enforces the offer size while reading, removes temporary data on failed
+or interrupted requests, and publishes through `StorageRoot.finalize()` only
+after exact-size verification. Downloads use the validated server-side
+filename and `application/octet-stream`; filesystem paths are not serialized.
+
+The reusable primitives include:
+
+- `new_transfer_id()` — 128-bit URL-safe token, never derived from filenames or
+  counters.
 - `validate_transfer_id()` — strict format check.
 - `validate_filename()` — rejects path separators, `.`/`..`, control
   characters, Windows reserved device names, and names over 255 UTF-8 bytes.
-- `StorageRoot.resolve()` — resolves a validated filename under a root and
-  refuses anything that resolves outside it, including symlink escapes.
+- `StorageRoot` — validates IDs and filenames at path boundaries, exclusively
+  creates temporary files, prevents destination overwrite, and atomically
+  publishes verified content.
+
+Transfer registry and quota reservations are in-memory. Reaching the pending,
+approved-concurrency, or storage reservation limits rejects new operations.
+Restart drops the transfer metadata; orphan cleanup across restart is not yet
+implemented.
 
 ## Security boundaries
 
@@ -241,7 +257,8 @@ tested so future endpoints start from safe defaults:
   `no-store` JSON.
 - **Limits:** per-client sliding-window request rate limit (`429 rate_limited`
   / WS `4429`), device/session cap (`503 device_limit_reached`), message size
-  cap, and a validated/reserved per-session pending-offer cap.
+  cap, configured file-size/concurrency/storage limits, and a pending-offer cap
+  per receiver.
 - **Input:** Pydantic field limits, custom validation, strict WebSocket parser,
   strict Host/Origin parsing.
 - **Output:** DOMPurify-free by design — all DOM writes use `textContent` and
