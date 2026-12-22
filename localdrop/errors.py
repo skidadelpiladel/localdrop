@@ -10,6 +10,10 @@ from typing import Final
 
 #: WebSocket close code used when a client presents no valid session.
 WS_CLOSE_UNAUTHORIZED: Final = 4401
+#: WebSocket close code used when Host/Origin validation rejects an upgrade.
+WS_CLOSE_FORBIDDEN: Final = 4403
+#: WebSocket close code used when the client exceeded the request rate limit.
+WS_CLOSE_RATE_LIMITED: Final = 4429
 #: WebSocket close code used when a client violates the protocol.
 WS_CLOSE_POLICY_VIOLATION: Final = 1008
 #: WebSocket close code used when a message exceeds the configured limit.

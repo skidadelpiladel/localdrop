@@ -34,12 +34,14 @@
     devices: [],
     selfId: null,
     selfName: "",
+    csrfToken: null,
     heartbeatMs: FALLBACK_HEARTBEAT_MS,
     socket: null,
     reconnectAttempt: 0,
     reconnectTimer: null,
     pingTimer: null,
     dirty: false,
+    recovering: false,
   };
 
   const cards = new Map();
@@ -200,7 +202,23 @@
     updateNameControls();
   }
 
-  function saveName() {
+  function applyRenamed(device) {
+    if (!device) return;
+    if (device.is_self) {
+      state.dirty = false;
+      showNameError("");
+      state.selfName = device.name;
+      els.nameInput.value = device.name;
+      updateNameControls();
+    }
+    state.devices = state.devices.map((entry) =>
+      entry.id === device.id ? { ...entry, name: device.name } : entry
+    );
+    renderDevices();
+    renderSelf();
+  }
+
+  async function saveName() {
     const value = els.nameInput.value.trim().replace(/\s+/g, " ");
     if (!value) {
       showNameError("Enter a name first.");
@@ -210,14 +228,51 @@
       showNameError(`Names are limited to ${MAX_NAME_LENGTH} characters.`);
       return;
     }
-    const socket = state.socket;
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      toast("Not connected to LocalDrop. Retrying…", "error");
+    const token = state.csrfToken;
+    if (!token) {
+      toast("Session is not ready. Reconnecting…", "error");
+      scheduleReconnect();
       return;
     }
     showNameError("");
     els.nameSave.disabled = true;
-    socket.send(JSON.stringify({ type: "rename", name: value }));
+    try {
+      const response = await fetch("/api/device/name", {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": token,
+        },
+        body: JSON.stringify({ name: value }),
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      if (!response.ok) {
+        const message =
+          (data && data.error && data.error.message) || "Could not save your name.";
+        if (response.status === 409) {
+          state.csrfToken = null;
+          toast("Session expired. Reconnecting…", "error");
+          recoverSession();
+        } else {
+          showNameError(message.charAt(0).toUpperCase() + message.slice(1) + ".");
+        }
+        els.nameSave.disabled = false;
+        return;
+      }
+      if (data && data.device) {
+        applyRenamed(data.device);
+      }
+    } catch {
+      showNameError("Could not reach LocalDrop. Try again.");
+      els.nameSave.disabled = false;
+    }
   }
 
   function showNameError(message) {
@@ -259,7 +314,6 @@
           ? Math.min(Math.max(interval * 1000, 1000), 60_000)
           : FALLBACK_HEARTBEAT_MS;
         state.reconnectAttempt = 0;
-        window.sessionStorage.removeItem("localdrop:reloaded");
         setConnection("online", "Connected");
         applySelf(payload.device);
         state.devices = Array.isArray(payload.devices) ? payload.devices : [];
@@ -283,19 +337,7 @@
       }
 
       case "renamed": {
-        const device = payload.device;
-        if (device && device.is_self) {
-          state.dirty = false;
-          showNameError("");
-          state.selfName = device.name;
-          els.nameInput.value = device.name;
-          updateNameControls();
-        }
-        state.devices = state.devices.map((entry) =>
-          device && entry.id === device.id ? { ...entry, name: device.name } : entry
-        );
-        renderDevices();
-        renderSelf();
+        applyRenamed(payload.device);
         break;
       }
 
@@ -329,8 +371,44 @@
     state.reconnectAttempt += 1;
     state.reconnectTimer = window.setTimeout(() => {
       state.reconnectTimer = null;
-      connect();
+      reconnect();
     }, delay);
+  }
+
+  async function reconnect() {
+    if (!state.csrfToken) {
+      try {
+        await bootstrapSession();
+      } catch (error) {
+        if (error && error.status === 503) {
+          setConnection("offline", "Device limit reached");
+          toast(error.message || "Device limit reached.", "error");
+          return;
+        }
+        scheduleReconnect();
+        return;
+      }
+    }
+    connect();
+  }
+
+  async function recoverSession() {
+    if (state.recovering) return;
+    state.recovering = true;
+    try {
+      await bootstrapSession();
+      state.reconnectAttempt = 0;
+      connect();
+    } catch (error) {
+      if (error && error.status === 503) {
+        setConnection("offline", "Device limit reached");
+        toast(error.message || "Device limit reached.", "error");
+        return;
+      }
+      scheduleReconnect();
+    } finally {
+      state.recovering = false;
+    }
   }
 
   function handleClose(event) {
@@ -340,15 +418,10 @@
 
     if (event && event.code === 4401) {
       // The session cookie is unknown to this server (usually after a restart).
-      // Reload once to obtain a fresh session instead of looping forever.
-      const key = "localdrop:reloaded";
-      if (!window.sessionStorage.getItem(key)) {
-        window.sessionStorage.setItem(key, "1");
-        window.location.reload();
-        return;
-      }
+      // Bootstrap a fresh explicit session instead of looping with the stale one.
+      state.csrfToken = null;
       setConnection("offline", "Session expired");
-      toast("Session expired. Reload the page to reconnect.", "error");
+      recoverSession();
       return;
     }
 
@@ -392,6 +465,34 @@
   }
 
   /* ---------- initial data ---------- */
+
+  async function bootstrapSession() {
+    const response = await fetch("/api/session", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (!response.ok) {
+      const message =
+        (data && data.error && data.error.message) || "Could not start a session.";
+      const error = new Error(message);
+      error.code = (data && data.error && data.error.code) || "session_failed";
+      error.status = response.status;
+      throw error;
+    }
+    if (!data || typeof data.csrf_token !== "string" || !data.device) {
+      throw new Error("Invalid session response from server.");
+    }
+    state.csrfToken = data.csrf_token;
+    applySelf(data.device);
+    return data;
+  }
 
   async function loadInitial() {
     try {
@@ -471,7 +572,19 @@
     }
   }, RELATIVE_TIME_REFRESH_MS);
 
-  loadInitial();
+  async function initialize() {
+    setConnection("connecting", "Connecting");
+    try {
+      await bootstrapSession();
+    } catch (error) {
+      setConnection("offline", "Session unavailable");
+      toast((error && error.message) || "Could not start a session.", "error");
+      return;
+    }
+    await loadInitial();
+    connect();
+  }
+
   loadLanAddresses();
-  connect();
+  initialize();
 })();

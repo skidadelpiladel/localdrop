@@ -26,6 +26,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="interface to bind (default 127.0.0.1; use 0.0.0.0 to accept LAN connections)",
     )
     parser.add_argument("--port", type=int, help="TCP port to listen on (default 8000)")
+    parser.add_argument(
+        "--trusted-host",
+        action="append",
+        dest="trusted_hosts",
+        metavar="HOST",
+        help="extra hostname or IP allowed in Host/Origin headers (repeatable)",
+    )
     parser.add_argument("--no-mdns", action="store_true", help="disable mDNS advertisement")
     parser.add_argument("--log-level", help="DEBUG, INFO, WARNING, ERROR or CRITICAL")
     parser.add_argument("--log-format", choices=["json", "text"], help="log output format")
@@ -41,6 +48,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         overrides["host"] = args.host
     if args.port is not None:
         overrides["port"] = args.port
+    if args.trusted_hosts:
+        overrides["trusted_hosts"] = tuple(args.trusted_hosts)
     if args.no_mdns:
         overrides["mdns_enabled"] = False
     if args.log_level is not None:

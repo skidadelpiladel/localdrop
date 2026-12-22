@@ -12,25 +12,25 @@ from localdrop.errors import (
     WS_CLOSE_POLICY_VIOLATION,
 )
 from localdrop.security import SESSION_COOKIE
-from tests.conftest import extra_client, read_until
+from tests.conftest import create_session, csrf_headers, extra_client, read_until, ws_connect
 
 ALLOWED_DEVICE_KEYS = PUBLIC_DEVICE_FIELDS | {"is_self"}
 
 
 def test_connection_without_session_is_rejected(client: TestClient) -> None:
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws"):
+    with pytest.raises(WebSocketDisconnect), ws_connect(client):
         pass
 
 
 def test_forged_session_cookie_is_rejected(client: TestClient) -> None:
     client.cookies.set("localdrop_session", "not-a-real-session")
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws"):
+    with pytest.raises(WebSocketDisconnect), ws_connect(client):
         pass
 
 
 def test_welcome_frame_contains_server_and_self(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         welcome = read_until(ws, "welcome")
 
     assert welcome["server"]["name"] == "LocalDrop"
@@ -44,15 +44,15 @@ def test_welcome_frame_contains_server_and_self(client: TestClient) -> None:
 
 
 def test_device_list_updates_on_connect_and_disconnect(app, client: TestClient) -> None:
-    client.get("/")
+    create_session(client)
     other = extra_client(app)
-    other.get("/")
+    create_session(other)
 
-    with client.websocket_connect("/ws") as ws:
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         read_until(ws, "devices")
 
-        with other.websocket_connect("/ws") as other_ws:
+        with ws_connect(other) as other_ws:
             welcome = read_until(other_ws, "welcome")
             assert len(welcome["devices"]) == 2
 
@@ -69,13 +69,13 @@ def test_device_list_updates_on_connect_and_disconnect(app, client: TestClient) 
 
 
 def test_rename_over_websocket_notifies_everyone(app, client: TestClient) -> None:
-    client.get("/")
+    create_session(client)
     other = extra_client(app)
-    other.get("/")
+    create_session(other)
 
-    with client.websocket_connect("/ws") as ws:
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
-        with other.websocket_connect("/ws") as other_ws:
+        with ws_connect(other) as other_ws:
             read_until(other_ws, "welcome")
             read_until(ws, "devices")
             read_until(other_ws, "devices")
@@ -91,8 +91,8 @@ def test_rename_over_websocket_notifies_everyone(app, client: TestClient) -> Non
 
 
 def test_invalid_rename_reports_error_and_keeps_connection(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_json({"type": "rename", "name": "   "})
         error = read_until(ws, "error")
@@ -104,8 +104,8 @@ def test_invalid_rename_reports_error_and_keeps_connection(client: TestClient) -
 
 
 def test_ping_gets_pong(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_json({"type": "ping"})
         pong = read_until(ws, "pong")
@@ -113,8 +113,8 @@ def test_ping_gets_pong(client: TestClient) -> None:
 
 
 def test_server_initiated_ping_is_sent(client: TestClient, runtime) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         # No ping has been sent yet, so interval 0 makes one due immediately.
         # Driving the hub through the test portal keeps this deterministic.
@@ -124,8 +124,8 @@ def test_server_initiated_ping_is_sent(client: TestClient, runtime) -> None:
 
 
 def test_pong_updates_presence_without_reply(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_json({"type": "pong"})
         ws.send_json({"type": "ping"})
@@ -134,8 +134,8 @@ def test_pong_updates_presence_without_reply(client: TestClient) -> None:
 
 
 def test_invalid_json_closes_connection(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_text("not json at all")
         error = read_until(ws, "error")
@@ -146,8 +146,8 @@ def test_invalid_json_closes_connection(client: TestClient) -> None:
 
 
 def test_unknown_message_type_closes_connection(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_json({"type": "delete_everything"})
         assert read_until(ws, "error")["code"] == "unknown_type"
@@ -157,8 +157,8 @@ def test_unknown_message_type_closes_connection(client: TestClient) -> None:
 
 
 def test_oversized_message_closes_connection(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_json({"type": "rename", "name": "x" * 20_000})
         assert read_until(ws, "error")["code"] == "message_too_large"
@@ -168,8 +168,8 @@ def test_oversized_message_closes_connection(client: TestClient) -> None:
 
 
 def test_binary_frame_is_refused(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         ws.send_bytes(b"\x00\x01\x02")
         assert read_until(ws, "error")["code"] == "unsupported_frame"
@@ -179,9 +179,9 @@ def test_binary_frame_is_refused(client: TestClient) -> None:
 
 
 def test_broadcast_never_includes_credentials(client: TestClient) -> None:
-    client.get("/")
+    create_session(client)
     session_token = client.cookies[SESSION_COOKIE]
-    with client.websocket_connect("/ws") as ws:
+    with ws_connect(client) as ws:
         welcome = read_until(ws, "welcome")
         update = read_until(ws, "devices")
 
@@ -194,23 +194,27 @@ def test_broadcast_never_includes_credentials(client: TestClient) -> None:
 
 
 def test_http_rename_broadcasts_to_websocket(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as ws:
+    session = create_session(client)
+    with ws_connect(client) as ws:
         read_until(ws, "welcome")
         read_until(ws, "devices")
-        response = client.post("/api/device/name", json={"name": "Via HTTP"})
+        response = client.post(
+            "/api/device/name",
+            json={"name": "Via HTTP"},
+            headers=csrf_headers(session),
+        )
         assert response.status_code == 200
         update = read_until(ws, "devices")
         assert update["devices"][0]["name"] == "Via HTTP"
 
 
 def test_second_tab_replaces_first_without_going_offline(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws") as first:
+    create_session(client)
+    with ws_connect(client) as first:
         read_until(first, "welcome")
         read_until(first, "devices")
 
-        with client.websocket_connect("/ws") as second:
+        with ws_connect(client) as second:
             read_until(second, "welcome")
             with pytest.raises(WebSocketDisconnect) as info:
                 first.receive_json()
@@ -226,11 +230,11 @@ def test_second_tab_replaces_first_without_going_offline(client: TestClient) -> 
 
 
 def test_reconnecting_after_close_marks_online_again(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws"):
+    create_session(client)
+    with ws_connect(client):
         pass
     # First connection closed; a new one must flip the same device back online.
-    with client.websocket_connect("/ws") as ws:
+    with ws_connect(client) as ws:
         welcome = read_until(ws, "welcome")
         assert welcome["device"]["status"] == "online"
         assert len(welcome["devices"]) == 1

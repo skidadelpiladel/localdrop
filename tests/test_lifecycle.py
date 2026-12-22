@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
 from localdrop.config import Settings
 from localdrop.discovery.mdns import MdnsAdvertiser
 from localdrop.errors import DiscoveryError
 from localdrop.main import create_app
-from tests.conftest import extra_client
+from tests.conftest import create_session, extra_client, make_client, ws_connect
 
 
 def quiet_settings(**overrides: object) -> Settings:
@@ -24,7 +23,7 @@ def quiet_settings(**overrides: object) -> Settings:
 
 def test_startup_starts_the_sweeper_and_shutdown_stops_it() -> None:
     app = create_app(quiet_settings())
-    with TestClient(app) as client:
+    with make_client(app) as client:
         runtime = app.state.localdrop
         assert runtime.sweeper is not None
         assert not runtime.sweeper.done()
@@ -38,9 +37,9 @@ def test_shutdown_closes_sockets_and_clears_devices() -> None:
     app = create_app(quiet_settings())
     runtime = app.state.localdrop
 
-    with TestClient(app) as client:
-        client.get("/")
-        with client.websocket_connect("/ws"):
+    with make_client(app) as client:
+        create_session(client)
+        with ws_connect(client):
             assert runtime.hub.connection_count == 1
             assert client.get("/api/health").json()["devices"] == {"online": 1, "total": 1}
         assert client.portal is not None
@@ -57,7 +56,7 @@ def test_shutdown_is_idempotent() -> None:
     from localdrop.main import _shutdown
 
     app = create_app(quiet_settings())
-    with TestClient(app):
+    with make_client(app):
         pass
     # A second shutdown must not raise (reload, signal races).
     import asyncio
@@ -72,7 +71,7 @@ def test_mdns_is_advertised_on_a_lan_bind(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(MdnsAdvertiser, "stop", lambda self: events.append("stop"))
 
     app = create_app(quiet_settings(host="192.168.1.10", mdns_enabled=True))
-    with TestClient(app):
+    with make_client(app):
         assert events == ["start"]
 
     assert events == ["start", "stop"]
@@ -83,7 +82,7 @@ def test_mdns_is_skipped_on_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(MdnsAdvertiser, "start", lambda self: events.append("start"))
 
     app = create_app(quiet_settings(host="127.0.0.1", mdns_enabled=True))
-    with TestClient(app):
+    with make_client(app):
         pass
 
     assert events == []
@@ -94,7 +93,7 @@ def test_mdns_is_skipped_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(MdnsAdvertiser, "start", lambda self: events.append("start"))
 
     app = create_app(quiet_settings(host="192.168.1.10", mdns_enabled=False))
-    with TestClient(app):
+    with make_client(app):
         pass
 
     assert events == []
@@ -107,7 +106,7 @@ def test_mdns_failure_degrades_instead_of_crashing(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(MdnsAdvertiser, "start", broken_start)
 
     app = create_app(quiet_settings(host="192.168.1.10", mdns_enabled=True))
-    with TestClient(app) as client:
+    with make_client(app) as client:
         payload = client.get("/api/health").json()
         assert payload["status"] == "ok"
         assert payload["discovery"]["mdns_enabled"] is True
@@ -116,11 +115,11 @@ def test_mdns_failure_degrades_instead_of_crashing(monkeypatch: pytest.MonkeyPat
 
 def test_health_reports_online_devices_after_shutdown_of_one_client() -> None:
     app = create_app(quiet_settings())
-    with TestClient(app) as client:
-        client.get("/")
+    with make_client(app) as client:
+        create_session(client)
         other = extra_client(app)
-        other.get("/")
-        with client.websocket_connect("/ws"):
-            with other.websocket_connect("/ws"):
+        create_session(other)
+        with ws_connect(client):
+            with ws_connect(other):
                 assert client.get("/api/health").json()["devices"] == {"online": 2, "total": 2}
             assert client.get("/api/health").json()["devices"] == {"online": 1, "total": 2}

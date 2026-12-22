@@ -52,9 +52,16 @@ Then open `http://127.0.0.1:8000` locally, or `http://<host-lan-ip>:8000` from
 another device. When bound to a LAN interface the startup banner and the
 dashboard's "Open LocalDrop on another device" box list usable addresses.
 
-CLI flags: `--host`, `--port`, `--no-mdns`, `--log-level`, `--log-format`,
-`--version`, `--help`. Environment variables override defaults; CLI flags
-override environment variables.
+LAN access works by default for loopback names (`localhost`, `127.0.0.1`,
+`::1`), the concrete bind address, and the host's detected IPv4 interface
+addresses when bound off-loopback. Custom hostnames and IPv6 literals must be
+added explicitly (comma-separated `LOCALDROP_TRUSTED_HOSTS` or repeatable
+`--trusted-host`), and requests must use the configured port. Wildcards are
+rejected.
+
+CLI flags: `--host`, `--port`, `--trusted-host`, `--no-mdns`, `--log-level`,
+`--log-format`, `--version`, `--help`. Environment variables override defaults;
+CLI flags override environment variables.
 
 ## Configuration
 
@@ -71,8 +78,12 @@ constructed.
 | `LOCALDROP_OFFLINE_RETENTION` | `300` | Seconds before an offline device is forgotten. |
 | `LOCALDROP_SWEEP_INTERVAL` | `5` | Seconds between heartbeat sweeps. |
 | `LOCALDROP_MAX_MESSAGE_BYTES` | `8192` | Maximum inbound WebSocket frame size. |
-| `LOCALDROP_MAX_DEVICES` | `64` | Maximum tracked devices. |
+| `LOCALDROP_MAX_DEVICES` | `64` | Maximum tracked sessions/devices. |
 | `LOCALDROP_MAX_NAME_LENGTH` | `32` | Maximum display-name length, in characters. |
+| `LOCALDROP_TRUSTED_HOSTS` | empty | Extra comma-separated hostnames/IPs accepted in `Host`/`Origin`. |
+| `LOCALDROP_RATE_LIMIT_REQUESTS` | `120` | Per-client HTTP/WebSocket request budget per window. |
+| `LOCALDROP_RATE_LIMIT_WINDOW` | `60` | Sliding rate-limit window, in seconds. |
+| `LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION` | `8` | Pending offer cap per session (enforced when offers exist). |
 | `LOCALDROP_MDNS` | `true` | Advertise over mDNS when bound to a non-loopback address. |
 | `LOCALDROP_LOG_LEVEL` | `INFO` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, or `DEBUG`. |
 | `LOCALDROP_LOG_FORMAT` | `json` | `json` or `text`. |
@@ -116,34 +127,89 @@ advertisement, pass `--no-mdns` or set `LOCALDROP_MDNS=false`.
 ## Dashboard
 
 - Shows all tracked devices with online/offline status and last-seen times.
+- Bootstraps its own session with `POST /api/session` and keeps the returned
+  CSRF token in memory for HTTP mutations.
 - This browser's own device card is marked "This device".
 - Rename your device with the Display name field (Enter or Save; Escape cancels).
-- The connection pill reflects live WebSocket state and reconnects with backoff.
+  Renames are sent to `POST /api/device/name` with the CSRF token.
+- The connection pill reflects live WebSocket state and reconnects with backoff;
+  an expired session is re-bootstrapped explicitly.
 - Fully responsive, dark theme, keyboard accessible, no external assets or CSS
   framework, and no placeholder or fake device data.
 
 ## HTTP and WebSocket surface
 
-- `GET /` — dashboard; issues an `HttpOnly` session cookie when needed.
+- `GET /` — dashboard only; no side effects, no session creation, no cookies.
+- `POST /api/session` — explicitly create or reuse a session; sets the
+  `HttpOnly` cookie when new and returns `device`, `csrf_token`, and `created`.
 - `GET /api/health` — liveness, version, uptime, device counts, mDNS status.
 - `GET /api/devices` — current device list.
-- `POST /api/device/name` — set the calling session's display name.
+- `POST /api/device/name` — set the calling session's display name; requires
+  the session cookie and `X-CSRF-Token`.
 - `GET /api/lan` — LAN URLs when bound off-loopback; empty on loopback.
-- `GET /ws` — presence WebSocket, authenticated only by the session cookie.
+- `GET /ws` — presence WebSocket; requires the session cookie and a matching
+  same-origin `Origin` header.
 - `GET /static/*` — CSS, JS, and favicon.
+
+Every HTTP response and WebSocket upgrade is checked against the trusted
+`Host` allowlist and configured port. If an HTTP request carries `Origin`, it
+must exactly match `http://<request-host>:<port>`; WebSocket upgrades must
+carry a matching `Origin`. Non-browser HTTP clients (for example `curl`) may
+omit `Origin` for GETs and may omit it on mutations only when they also send a
+valid session cookie and CSRF token.
+
+Mutating `/api/*` requests after session bootstrap require both the session
+cookie and the per-session token in `X-CSRF-Token`. No CORS response headers
+are emitted and wildcard origins are never allowed. `POST /api/session` is the
+only mutating route exempt from the prior-session/CSRF check because it is the
+bootstrap; it is still protected by Host/Origin validation and rate limiting.
+
+CLI/`curl` example:
+
+```bash
+BASE=http://127.0.0.1:8000
+SESSION_JSON=$(curl -sS -c /tmp/localdrop.cookies -X POST "$BASE/api/session")
+CSRF=$(python -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])' <<<"$SESSION_JSON")
+curl -sS -b /tmp/localdrop.cookies -X POST "$BASE/api/device/name" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name":"Study PC"}'
+```
+
+For a custom hostname, add it with `--trusted-host drop.local` or
+`LOCALDROP_TRUSTED_HOSTS=drop.local` and use
+`http://drop.local:8000` consistently.
 
 WebSocket frames are JSON objects with a `type`. Client → server: `ping`,
 `pong`, `rename` (`name`). Server → client: `welcome`, `devices`, `renamed`,
 `ping`, `pong`, `error`. Malformed, unknown, oversized, or binary frames are
-rejected with a close code (`1008`, `1009`, or `1003`).
+rejected with a close code (`1008`, `1009`, or `1003`). Missing/unknown
+sessions close with `4401`; invalid Host/Origin upgrades close with `4403`;
+rate-limited upgrades close with `4429`.
 
 ## Security notes
 
 - Loopback bind by default; exposure is explicit.
+- `Host` validation blocks DNS-rebinding and forged-host attempts. Loopback
+  names, the concrete bind host, and detected LAN IPv4 addresses are trusted
+  automatically; custom names/IPs come from configuration. The request port
+  must match `LOCALDROP_PORT`, and wildcard Hosts are never accepted.
+- `Origin` validation requires same-origin `http://<host>:<port>` requests and
+  rejects `null`, `https`, wrong-host, wrong-port, and cross-origin values.
+  Cross-origin WebSocket upgrades are rejected before the session check.
+- CSRF protection uses a 256-bit per-session token bound to the server-side
+  device/session and sent as `X-CSRF-Token` on mutations. Missing or invalid
+  tokens return `403` with codes `csrf_missing` / `csrf_invalid`; missing
+  sessions return `409` `no_session`. Forged Host returns `403`
+  `invalid_host`; bad Origin returns `403` `invalid_origin`.
+- Per-client request rate limiting uses a sliding window and returns `429`
+  `rate_limited` with `Retry-After`. Exceeding `LOCALDROP_MAX_DEVICES` returns
+  `503` `device_limit_reached`.
 - Session identifiers are 256-bit random tokens minted server-side and stored
   in an `HttpOnly`, `SameSite=Lax` cookie. Clients cannot supply or read them.
-- Device IDs are short random public handles. Session IDs, IPs, and filesystem
-  paths are never broadcast or included in health output.
+  The CSRF token is returned only from `POST /api/session` with `no-store` and
+  is never broadcast over WebSocket or written to logs.
+- Device IDs are short random public handles. Session IDs, CSRF tokens, IPs,
+  and filesystem paths are never broadcast or included in health output.
 - Display names are validated: control, bidi, and zero-width formatting
   characters are rejected; length is capped.
 - All server data is rendered in the DOM with `textContent`, never `innerHTML`.
@@ -195,28 +261,33 @@ Development only: `pytest`, `httpx`, `ruff`.
 ## Known limitations
 
 - File transfer, uploads, downloads, queues, and QR pairing are not implemented.
-- Presence is in-memory only; a server restart forgets all devices and sessions.
-  Existing browsers recover by reloading for a fresh session cookie.
+- Presence and sessions are in-memory only; a server restart forgets all devices,
+  sessions, and CSRF tokens. Open dashboards recover by calling
+  `POST /api/session` again.
+- `LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION` is configured now but has no effect
+  until transfer offers exist.
+- The rate limiter and session table are in-process only; run a single worker
+  process. Forwarded headers such as `X-Forwarded-For` are not trusted.
+- Trusted LAN hostnames/IPs are resolved at startup. If interface addresses
+  change, restart or add the address to `LOCALDROP_TRUSTED_HOSTS`.
 - mDNS advertises IPv4 only, and browser-based mDNS browsing is unsupported by
   design.
-- Device registration happens on `GET /` (a GET with a side effect), chosen so
-  the dashboard and cookie bootstrap in one round trip.
+- Plain HTTP only: cookies are not `Secure`, traffic is not confidential, and
+  Host/Origin checks do not replace TLS or authentication against other LAN
+  clients.
 - mDNS behavior is unit-tested with fakes. The test suite runs on Linux, Windows,
   and macOS via CI, but real multicast, firewall prompts, and local-network
   permissions have not been verified on every OS/network combination.
 
 ## Next milestone
 
-Milestone 2: explicit, consent-based file transfer. Proposed scope:
+Milestone 3: Transfer domain, safe storage, and quotas. Proposed scope:
 
-1. Transfer offers addressed to a specific device with an unpredictable
-   transfer ID, short expiry, and visible sender name.
-2. Receiver approval in the dashboard; deny-by-default.
-3. Streaming upload and download over HTTP into a containered inbox, with
-   filename validation and size limits already prepared in `localdrop/transfers/`.
-4. Progress and completion events over the existing WebSocket hub.
-5. Tests for authorization bypass, path traversal, oversized files, and
-   interruption/resume behavior.
+1. Transfer state machine, configurable transfer root, size/quota/expiry limits.
+2. Server-generated storage names, `.part` files, atomic rename, containment,
+   free-space checks, and startup/shutdown orphan cleanup.
+3. Tests for transitions, traversal/symlink/Windows-name safety, quotas,
+   expiry with a fake clock, and cleanup on all platforms.
 
 ## License
 

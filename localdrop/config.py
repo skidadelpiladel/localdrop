@@ -8,12 +8,14 @@ filesystem, so the module stays importable in tests and tooling.
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any, Final
 
 from localdrop.errors import ConfigurationError
+from localdrop.security import normalize_host
 
 #: Loopback by default: the server is never reachable from the network unless
 #: the operator explicitly opts in with ``LOCALDROP_HOST=0.0.0.0``.
@@ -64,6 +66,13 @@ def _read_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raise ConfigurationError(f"{name} must be a boolean, got {raw!r}")
 
 
+def _read_list(env: Mapping[str, str], name: str) -> tuple[str, ...]:
+    raw = env.get(name)
+    if raw is None:
+        return ()
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Validated, immutable runtime configuration."""
@@ -84,6 +93,14 @@ class Settings:
     max_devices: int = 64
     #: Maximum display-name length in characters.
     max_name_length: int = 32
+    #: Additional hostnames/IPs accepted in Host and Origin headers.
+    trusted_hosts: tuple[str, ...] = ()
+    #: Per-client HTTP/WebSocket request budget within ``rate_limit_window_seconds``.
+    rate_limit_requests: int = 120
+    #: Sliding window for the per-client request limiter, in seconds.
+    rate_limit_window_seconds: float = 60.0
+    #: Per-session cap on pending transfer offers (enforced once offers exist).
+    max_pending_offers_per_session: int = 8
     #: Advertise the service over mDNS (only effective on a non-loopback bind).
     mdns_enabled: bool = True
     log_level: str = "INFO"
@@ -95,7 +112,13 @@ class Settings:
             raise ConfigurationError("host must not be empty")
         if any(char.isspace() for char in host) or "/" in host or "://" in host:
             raise ConfigurationError(f"host must be a bare address, got {self.host!r}")
-        object.__setattr__(self, "host", host)
+        try:
+            canonical_host = normalize_host(host)
+        except ValueError as exc:
+            raise ConfigurationError(
+                f"host must be a bare hostname or IP address, got {self.host!r}"
+            ) from exc
+        object.__setattr__(self, "host", canonical_host)
 
         if isinstance(self.port, bool) or not isinstance(self.port, int):
             raise ConfigurationError("port must be an integer")
@@ -119,6 +142,38 @@ class Settings:
             raise ConfigurationError("max_devices must be between 1 and 4096")
         if not 1 <= self.max_name_length <= 128:
             raise ConfigurationError("max_name_length must be between 1 and 128")
+
+        if isinstance(self.trusted_hosts, str):
+            raw_trusted_hosts: tuple[object, ...] = (self.trusted_hosts,)
+        else:
+            raw_trusted_hosts = tuple(self.trusted_hosts)
+        trusted_hosts: list[str] = []
+        for raw_host in raw_trusted_hosts:
+            if not isinstance(raw_host, str) or not raw_host.strip():
+                raise ConfigurationError("trusted_hosts entries must be non-empty strings")
+            try:
+                normalized_host = normalize_host(raw_host)
+            except ValueError as exc:
+                raise ConfigurationError(f"invalid trusted host {raw_host!r}: {exc}") from exc
+            if normalized_host not in trusted_hosts:
+                trusted_hosts.append(normalized_host)
+        object.__setattr__(self, "trusted_hosts", tuple(trusted_hosts))
+
+        if isinstance(self.rate_limit_requests, bool) or not isinstance(
+            self.rate_limit_requests, int
+        ):
+            raise ConfigurationError("rate_limit_requests must be an integer")
+        if not 1 <= self.rate_limit_requests <= 100_000:
+            raise ConfigurationError("rate_limit_requests must be between 1 and 100000")
+        _require_positive("rate_limit_window_seconds", self.rate_limit_window_seconds)
+        if self.rate_limit_window_seconds > 86_400:
+            raise ConfigurationError("rate_limit_window_seconds must be at most 86400")
+        if isinstance(self.max_pending_offers_per_session, bool) or not isinstance(
+            self.max_pending_offers_per_session, int
+        ):
+            raise ConfigurationError("max_pending_offers_per_session must be an integer")
+        if not 1 <= self.max_pending_offers_per_session <= 1024:
+            raise ConfigurationError("max_pending_offers_per_session must be between 1 and 1024")
 
         log_level = self.log_level.strip().upper()
         if log_level not in LOG_LEVELS:
@@ -176,6 +231,14 @@ class Settings:
             max_message_bytes=_read_int(env, "LOCALDROP_MAX_MESSAGE_BYTES", 8_192),
             max_devices=_read_int(env, "LOCALDROP_MAX_DEVICES", 64),
             max_name_length=_read_int(env, "LOCALDROP_MAX_NAME_LENGTH", 32),
+            trusted_hosts=_read_list(env, "LOCALDROP_TRUSTED_HOSTS"),
+            rate_limit_requests=_read_int(env, "LOCALDROP_RATE_LIMIT_REQUESTS", 120),
+            rate_limit_window_seconds=_read_float(
+                env, "LOCALDROP_RATE_LIMIT_WINDOW", 60.0
+            ),
+            max_pending_offers_per_session=_read_int(
+                env, "LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION", 8
+            ),
             mdns_enabled=_read_bool(env, "LOCALDROP_MDNS", True),
             log_level=_read_str(env, "LOCALDROP_LOG_LEVEL", "INFO"),
             log_format=_read_str(env, "LOCALDROP_LOG_FORMAT", "json"),
@@ -185,7 +248,7 @@ class Settings:
 def _require_positive(name: str, value: float) -> None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ConfigurationError(f"{name} must be a number")
-    if value <= 0:
+    if not math.isfinite(value) or value <= 0:
         raise ConfigurationError(f"{name} must be greater than zero")
 
 

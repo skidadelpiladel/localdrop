@@ -20,7 +20,7 @@ from localdrop.devices.models import Device, DeviceStatus
 from localdrop.devices.validation import default_display_name, normalize_display_name
 from localdrop.errors import DeviceLimitReached, DeviceNotFound
 from localdrop.logging_setup import get_logger
-from localdrop.security import new_device_id, new_session_id
+from localdrop.security import new_csrf_token, new_device_id, new_session_id
 
 logger = get_logger("devices.manager")
 
@@ -54,11 +54,13 @@ class DeviceManager:
         clock: Clock = utc_now,
         session_id_factory: Callable[[], str] = new_session_id,
         device_id_factory: Callable[[], str] = new_device_id,
+        csrf_token_factory: Callable[[], str] = new_csrf_token,
     ) -> None:
         self._settings = settings
         self._clock = clock
         self._new_session_id = session_id_factory
         self._new_device_id = device_id_factory
+        self._new_csrf_token = csrf_token_factory
         self._devices: dict[str, Device] = {}
         self._by_session: dict[str, str] = {}
         self._lock = asyncio.Lock()
@@ -206,6 +208,7 @@ class DeviceManager:
         device = Device(
             device_id=device_id,
             session_id=self._new_session_id(),
+            csrf_token=self._new_csrf_token(),
             display_name=default_display_name(device_id),
             status=DeviceStatus.OFFLINE,
             created_at=now,
