@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import islice
 from pathlib import Path
 
 from localdrop.errors import StorageError, TransferError
@@ -100,6 +101,19 @@ class TransferManager:
             if transfer.status not in {TransferStatus.PENDING, TransferStatus.APPROVED}:
                 raise TransferError("transfer is no longer available")
             return transfer
+
+    async def list_for(self, device_id: str, *, limit: int = 100) -> list[Transfer]:
+        async with self._lock:
+            return list(
+                islice(
+                    (
+                        item
+                        for item in reversed(self.transfers.values())
+                        if item.sender_id == device_id or item.receiver_id == device_id
+                    ),
+                    limit,
+                )
+            )
 
     async def begin_upload(self, transfer_id: str, sender_id: str) -> Transfer:
         async with self._lock:

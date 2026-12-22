@@ -84,6 +84,30 @@
         </div>
       </section>
 
+      <section class="transfers surface" aria-labelledby="transfers-title">
+        <div class="section-head">
+          <h2 class="section-head__title" id="transfers-title">File transfers</h2>
+          <span class="section-head__meta" id="transfer-status">Ready</span>
+        </div>
+        <form class="send-form" id="send-form">
+          <label class="field" for="transfer-device">
+            <span class="field__label">Send to</span>
+            <select class="field__input" id="transfer-device" required>
+              <option value="">Choose an online device</option>
+            </select>
+          </label>
+          <label class="field" for="transfer-file">
+            <span class="field__label">File</span>
+            <input class="field__input" id="transfer-file" type="file" required />
+          </label>
+          <span class="field__hint" id="file-summary">Choose a file to see its size.</span>
+          <button class="button" id="send-button" type="submit" disabled>Offer file</button>
+        </form>
+        <p class="field__error" id="transfer-error" role="alert"></p>
+        <div class="transfer-list" id="transfer-list" aria-live="polite"></div>
+        <p class="empty__copy" id="transfer-empty">No transfers yet.</p>
+      </section>
+
       <section class="lan surface" id="lan" hidden aria-labelledby="lan-title">
         <div>
           <h2 class="lan__title" id="lan-title">Open LocalDrop on another device</h2>
@@ -94,7 +118,7 @@
     </main>
 
     <footer class="footer">
-      <span>LocalDrop 0.1.0 — device presence only. File transfer ships in the next milestone.</span>
+      <span>LocalDrop 0.1.0 — private file sharing on your local network.</span>
     </footer>
 
     <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>

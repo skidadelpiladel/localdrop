@@ -301,6 +301,28 @@ def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
         )
         return {"transfer": transfer_view(transfer)}
 
+    @app.get("/api/transfers")
+    async def list_transfers(request: Request) -> dict[str, Any]:
+        viewer = await session_device(request)
+        transfers = await runtime.transfers.list_for(viewer.device_id)
+        items = []
+        for transfer in transfers:
+            incoming = transfer.receiver_id == viewer.device_id
+            peer = await runtime.manager.get(
+                transfer.sender_id if incoming else transfer.receiver_id
+            )
+            items.append(
+                {
+                    **transfer_view(transfer),
+                    "direction": "incoming" if incoming else "outgoing",
+                    "peer": {
+                        "id": transfer.sender_id if incoming else transfer.receiver_id,
+                        "name": peer.display_name if peer else "Unavailable device",
+                    },
+                }
+            )
+        return {"transfers": items}
+
     @app.get("/api/transfers/{transfer_id}")
     async def inspect_transfer(transfer_id: str, request: Request) -> dict[str, Any]:
         receiver = await session_device(request)

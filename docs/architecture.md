@@ -216,6 +216,15 @@ approve, reject, or download. Only the sender can upload after approval or
 cancel before upload. Mutations inherit centralized Host, Origin, session, and
 CSRF checks from `SecurityMiddleware`.
 
+`GET /api/transfers` derives the viewer from the session cookie and returns at
+most 100 newest incoming/outgoing records with only the counterpart's public
+device ID and display name. The vanilla dashboard polls every three seconds
+while visible, avoids overlapping list calls, and refreshes when the tab becomes
+visible. It does not add transfer events to the WebSocket protocol. The sender
+keeps the selected `File` in page memory and starts one XMLHttpRequest upload
+when polling observes approval; browser upload progress comes from XHR events.
+Receivers must explicitly accept and later explicitly click Download.
+
 Uploads stream raw request-body chunks into an exclusive `.part` file. The
 server enforces the offer size while reading, removes temporary data on failed
 or interrupted requests, and publishes through `StorageRoot.finalize()` only

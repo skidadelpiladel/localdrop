@@ -28,6 +28,39 @@ def pair(client: TestClient, app):
     return receiver, sender_session, receiver_session, transfer
 
 
+def test_transfer_list_is_session_scoped_bounded_and_redacted(client, app, runtime):
+    receiver, sender_session, receiver_session, transfer = pair(client, app)
+    incoming = receiver.get("/api/transfers").json()["transfers"]
+    outgoing = client.get("/api/transfers").json()["transfers"]
+    assert incoming == [
+        {
+            "id": transfer["id"],
+            "filename": "payload.bin",
+            "size_bytes": 4,
+            "status": "pending",
+            "direction": "incoming",
+            "peer": {
+                "id": sender_session["device"]["id"],
+                "name": sender_session["device"]["name"],
+            },
+        }
+    ]
+    assert outgoing[0]["direction"] == "outgoing"
+    assert outgoing[0]["peer"]["id"] == receiver_session["device"]["id"]
+    assert all(key not in str(incoming) for key in ("csrf", "session", "path"))
+    anonymous = extra_client(app)
+    assert anonymous.get("/api/transfers").status_code == 409
+
+    async def add_old_transfers():
+        for index in range(105):
+            await runtime.transfers.offer(
+                sender_session["device"]["id"], f"receiver-{index}", "x", 0
+            )
+
+    client.portal.call(add_old_transfers)
+    assert len(client.get("/api/transfers").json()["transfers"]) == 100
+
+
 def test_offer_approval_upload_and_receiver_download(client, app):
     receiver, sender_session, receiver_session, transfer = pair(client, app)
     transfer_id = transfer["id"]

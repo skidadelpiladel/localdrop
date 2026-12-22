@@ -153,6 +153,8 @@ advertisement, pass `--no-mdns` or set `LOCALDROP_MDNS=false`.
 - `GET /api/lan` — LAN URLs when bound off-loopback; empty on loopback.
 - `POST /api/transfers` — authenticated sender creates an offer with receiver
   device ID, filename, and exact byte size.
+- `GET /api/transfers` — authenticated, session-scoped incoming/outgoing list
+  (up to 100 most recent transfers, with public peer IDs and display names).
 - `GET /api/transfers/{id}` — intended receiver inspects an offer.
 - `POST /api/transfers/{id}/approve` or `/reject` — receiver decides the offer.
 - `PUT /api/transfers/{id}/upload` — sender streams raw request-body bytes after
@@ -274,12 +276,15 @@ Development only: `pytest`, `httpx`, `ruff`.
 
 ## Known limitations
 
-- Transfer endpoints are implemented, but the browser interface, queues, and QR
-  pairing are not implemented.
+- Browser transfers are integrated; queues and QR pairing are not implemented.
 - Presence and sessions are in-memory only; a server restart forgets all devices,
   sessions, and CSRF tokens. Open dashboards recover by calling
   `POST /api/session` again.
 - Transfers, offers, and approval state are in-memory and disappear on restart.
+- Transfer polling pauses while the page is hidden; a sender must keep the
+  selected file in the current page to upload after approval. A reload loses
+  that browser-held file selection, although server-side offers remain until
+  restart.
 - The rate limiter and session table are in-process only; run a single worker
   process. Forwarded headers such as `X-Forwarded-For` are not trusted.
 - Trusted LAN hostnames/IPs are resolved at startup. If interface addresses

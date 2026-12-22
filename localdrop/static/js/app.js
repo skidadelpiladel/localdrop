@@ -28,6 +28,15 @@
     lanList: document.getElementById("lan-list"),
     toastStack: document.getElementById("toast-stack"),
     cardTemplate: document.getElementById("device-card-template"),
+    transferDevice: document.getElementById("transfer-device"),
+    transferFile: document.getElementById("transfer-file"),
+    fileSummary: document.getElementById("file-summary"),
+    sendForm: document.getElementById("send-form"),
+    sendButton: document.getElementById("send-button"),
+    transferList: document.getElementById("transfer-list"),
+    transferEmpty: document.getElementById("transfer-empty"),
+    transferError: document.getElementById("transfer-error"),
+    transferStatus: document.getElementById("transfer-status"),
   };
 
   const state = {
@@ -42,6 +51,10 @@
     pingTimer: null,
     dirty: false,
     recovering: false,
+    transfers: [],
+    polling: false,
+    uploadStarted: new Set(),
+    pollTimer: null,
   };
 
   const cards = new Map();
@@ -167,6 +180,138 @@
     }
 
     els.empty.hidden = total > 0;
+    const selected = els.transferDevice.value;
+    els.transferDevice.replaceChildren(new Option("Choose an online device", ""));
+    list.filter((device) => device.status === "online" && device.id !== state.selfId).forEach((device) => {
+      els.transferDevice.add(new Option(device.name, device.id));
+    });
+    els.transferDevice.value = selected;
+    updateSendButton();
+  }
+
+  function formatSize(size) {
+    if (!Number.isFinite(size) || size < 0) return "Unknown size";
+    if (size < 1024) return `${size} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let value = size;
+    let index = -1;
+    do { value /= 1024; index += 1; } while (value >= 1024 && index < units.length - 1);
+    return `${value.toFixed(value < 10 ? 1 : 0)} ${units[index]}`;
+  }
+
+  function updateSendButton() {
+    els.sendButton.disabled = !state.csrfToken || !els.transferDevice.value || !els.transferFile.files.length;
+  }
+
+  async function transferRequest(url, method = "GET", body = null) {
+    const options = { method, cache: "no-store", credentials: "same-origin" };
+    if (method !== "GET") {
+      options.headers = { "X-CSRF-Token": state.csrfToken };
+      if (body !== null && !(body instanceof Blob)) {
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      } else if (body !== null) options.body = body;
+    }
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 409 && data.error?.code === "no_session") {
+      state.csrfToken = null;
+      recoverSession();
+    }
+    if (!response.ok) throw new Error(data.error?.message || "Transfer request failed.");
+    return data;
+  }
+
+  function renderTransfers() {
+    els.transferList.replaceChildren();
+    els.transferEmpty.hidden = state.transfers.length > 0;
+    for (const transfer of state.transfers) {
+      const row = document.createElement("article");
+      row.className = "transfer-row";
+      const title = document.createElement("strong");
+      title.textContent = transfer.filename;
+      const detail = document.createElement("span");
+      detail.textContent = `${transfer.direction === "incoming" ? "From" : "To"} ${transfer.peer.name} · ${formatSize(transfer.size_bytes)} · ${transfer.status}`;
+      const actions = document.createElement("div");
+      actions.className = "transfer-actions";
+      row.append(title, detail, actions);
+      const button = (label, action) => {
+        const node = document.createElement("button");
+        node.className = "button";
+        node.type = "button";
+        node.textContent = label;
+        node.addEventListener("click", async () => {
+          node.disabled = true;
+          try { await action(); await pollTransfers(); }
+          catch (error) { showTransferError(error.message); node.disabled = false; }
+        });
+        actions.append(node);
+      };
+      if (transfer.direction === "incoming" && transfer.status === "pending") {
+        button("Accept", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/approve`, "POST"));
+        button("Reject", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/reject`, "POST"));
+      } else if (transfer.direction === "outgoing" && ["pending", "approved"].includes(transfer.status)) {
+        button("Cancel", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/cancel`, "POST"));
+      } else if (transfer.direction === "incoming" && transfer.status === "completed") {
+        button("Download", () => { window.location.assign(`/api/transfers/${encodeURIComponent(transfer.id)}/download`); });
+      }
+      if (state.uploadStarted.has(transfer.id)) detail.textContent += " · Uploading";
+      els.transferList.append(row);
+    }
+  }
+
+  function showTransferError(message) { els.transferError.textContent = message || "Transfer failed."; }
+
+  async function uploadApproved(transfer) {
+    if (transfer.direction !== "outgoing" || transfer.status !== "approved" || state.uploadStarted.has(transfer.id)) return;
+    const file = state.pendingFiles?.get(transfer.id);
+    if (!file) return;
+    state.uploadStarted.add(transfer.id);
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `/api/transfers/${encodeURIComponent(transfer.id)}/upload`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-CSRF-Token", state.csrfToken);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) els.transferStatus.textContent = `Uploading ${Math.round(event.loaded / event.total * 100)}%`;
+    });
+    xhr.addEventListener("load", () => {
+      state.pendingFiles.delete(transfer.id);
+      let result = {};
+      try { result = JSON.parse(xhr.responseText); } catch { result = {}; }
+      if (xhr.status === 409 && result.error?.code === "no_session") recoverSession();
+      if (xhr.status < 200 || xhr.status >= 300) showTransferError(result.error?.message || "Upload failed. Create a new offer to retry.");
+      els.transferStatus.textContent = "Ready";
+      pollTransfers();
+    });
+    xhr.addEventListener("error", () => { state.pendingFiles.delete(transfer.id); showTransferError("Upload interrupted. Create a new offer to retry."); });
+    xhr.send(file);
+  }
+
+  async function pollTransfers() {
+    if (state.polling || document.visibilityState !== "visible" || !state.csrfToken) return;
+    state.polling = true;
+    try {
+      const data = await transferRequest("/api/transfers");
+      state.transfers = Array.isArray(data.transfers) ? data.transfers : [];
+      renderTransfers();
+      for (const transfer of state.transfers) await uploadApproved(transfer);
+    } catch (error) { showTransferError(error.message); }
+    finally { state.polling = false; }
+  }
+
+  async function createOffer(event) {
+    event.preventDefault();
+    const file = els.transferFile.files[0];
+    if (!file || !els.transferDevice.value) return;
+    els.sendButton.disabled = true;
+    showTransferError("");
+    try {
+      const result = await transferRequest("/api/transfers", "POST", { receiver_id: els.transferDevice.value, filename: file.name, size_bytes: file.size });
+      state.pendingFiles ||= new Map();
+      state.pendingFiles.set(result.transfer.id, file);
+      await pollTransfers();
+    } catch (error) { showTransferError(error.message); }
+    finally { updateSendButton(); }
   }
 
   function renderSelf() {
@@ -560,9 +705,19 @@
 
   els.nameSave.addEventListener("click", () => saveName());
 
+  els.transferFile.addEventListener("change", () => {
+    const file = els.transferFile.files[0];
+    els.fileSummary.textContent = file ? `${file.name} · ${formatSize(file.size)}` : "Choose a file to see its size.";
+    updateSendButton();
+  });
+  els.transferDevice.addEventListener("change", updateSendButton);
+  els.sendForm.addEventListener("submit", createOffer);
+  window.setInterval(() => pollTransfers(), 3000);
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       send({ type: "ping" });
+      pollTransfers();
     }
   });
 
