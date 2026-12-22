@@ -165,15 +165,24 @@ def test_send_pings_reaches_every_connection() -> None:
     run(scenario())
 
 
-def test_send_pings_respects_interval() -> None:
+def test_send_pings_respects_interval(monkeypatch: pytest.MonkeyPatch) -> None:
     _, _, hub = make_world()
+    clock = [5.0]  # low monotonic value, like a freshly booted host
+    monkeypatch.setattr("localdrop.websocket.handlers.time.monotonic", lambda: clock[0])
 
     async def scenario() -> None:
         ws = FakeWebSocket()
         hub.add(ws, "a")
         await hub.send_pings(60.0)
+        assert ws.types == ["ping"]
+
+        clock[0] = 6.0
         await hub.send_pings(60.0)
         assert ws.types == ["ping"]
+
+        clock[0] = 66.0
+        await hub.send_pings(60.0)
+        assert ws.types == ["ping", "ping"]
 
     run(scenario())
 

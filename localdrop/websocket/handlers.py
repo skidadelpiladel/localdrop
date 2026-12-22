@@ -46,8 +46,9 @@ class Connection:
     websocket: WebSocket
     device_id: str
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    #: Monotonic timestamp of the last server-initiated ping.
-    last_ping_sent: float = 0.0
+    #: Monotonic timestamp of the last server-initiated ping. Negative infinity
+    #: makes the first ping due immediately, independent of host uptime.
+    last_ping_sent: float = float("-inf")
 
 
 class ConnectionHub:
