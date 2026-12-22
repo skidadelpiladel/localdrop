@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from app.websocket.handlers import (
+from localdrop.websocket.handlers import (
     ConnectionHub,
     build_websocket_endpoint,
     run_sweeper,
     sweep_once,
 )
-from app.websocket.protocol import Ping, Pong, Rename, parse_client_message
+from localdrop.websocket.protocol import Ping, Pong, Rename, parse_client_message
 
 __all__ = [
     "ConnectionHub",

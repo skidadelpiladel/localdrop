@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any, Final
 
-from app.errors import ConfigurationError
+from localdrop.errors import ConfigurationError
 
 #: Loopback by default: the server is never reachable from the network unless
 #: the operator explicitly opts in with ``LOCALDROP_HOST=0.0.0.0``.

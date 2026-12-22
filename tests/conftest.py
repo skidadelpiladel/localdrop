@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
-from app.main import AppRuntime, create_app
+from localdrop.config import Settings
+from localdrop.main import AppRuntime, create_app
 
 
 @pytest.fixture

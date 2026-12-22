@@ -1,8 +1,9 @@
 """FastAPI application factory.
 
-Everything the app needs is built here and attached to ``app.state.localdrop``,
-so no module-level mutable state exists. The lifespan only starts and stops
-background work, which keeps the app usable in tests without a live server.
+Everything the app needs is built here and attached to the FastAPI instance's
+``state.localdrop``, so no module-level mutable state exists. The lifespan only
+starts and stops background work, which keeps the app usable in tests without a
+live server.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -20,26 +22,28 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import __version__
-from app.config import Settings
-from app.devices.manager import DeviceManager
-from app.discovery.mdns import MdnsAdvertiser
-from app.errors import (
+from localdrop import __version__
+from localdrop.config import Settings
+from localdrop.devices.manager import DeviceManager
+from localdrop.discovery.mdns import MdnsAdvertiser
+from localdrop.errors import (
     DeviceLimitReached,
     DeviceNotFound,
     DiscoveryError,
     LocalDropError,
     ValidationError,
 )
-from app.logging_setup import configure_logging, get_logger
-from app.net import local_ipv4_addresses
-from app.security import SESSION_COOKIE
-from app.websocket.handlers import ConnectionHub, build_websocket_endpoint, run_sweeper
+from localdrop.logging_setup import configure_logging, get_logger
+from localdrop.net import local_ipv4_addresses
+from localdrop.security import SESSION_COOKIE
+from localdrop.websocket.handlers import ConnectionHub, build_websocket_endpoint, run_sweeper
 
-logger = get_logger("app")
+logger = get_logger("localdrop")
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-STATIC_DIR = PROJECT_ROOT / "static"
+#: Resolved through importlib.resources so an installed wheel serves the same
+#: dashboard as a source checkout.
+PACKAGE_ROOT = Path(str(files("localdrop")))
+STATIC_DIR = PACKAGE_ROOT / "static"
 INDEX_FILE = STATIC_DIR / "index.html"
 
 CONTENT_SECURITY_POLICY = (

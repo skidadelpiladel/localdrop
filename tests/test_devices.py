@@ -7,10 +7,10 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
-from app.devices.manager import DeviceManager
-from app.devices.models import PUBLIC_DEVICE_FIELDS, DeviceStatus
-from app.errors import DeviceLimitReached, DeviceNotFound, ValidationError
+from localdrop.config import Settings
+from localdrop.devices.manager import DeviceManager
+from localdrop.devices.models import PUBLIC_DEVICE_FIELDS, DeviceStatus
+from localdrop.errors import DeviceLimitReached, DeviceNotFound, ValidationError
 from tests.conftest import FakeClock, extra_client
 
 
@@ -228,7 +228,7 @@ def test_device_limit_returns_503() -> None:
         max_devices=2,
         sweep_interval_seconds=3600.0,
     )
-    from app.main import create_app
+    from localdrop.main import create_app
 
     app = create_app(limited)
     with TestClient(app) as first:

@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import __version__
-from app.security import SESSION_COOKIE
+from localdrop import __version__
+from localdrop.security import SESSION_COOKIE
 from tests.conftest import extra_client
 
 
@@ -126,11 +126,11 @@ def test_static_assets_are_served(client: TestClient) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "/static/../app/config.py",
-        "/static/%2e%2e/app/config.py",
-        "/static/..%2fapp/config.py",
-        "/static/%2e%2e%2f%2e%2e%2fapp/main.py",
-        "/static/....//app/config.py",
+        "/static/../localdrop/config.py",
+        "/static/%2e%2e/localdrop/config.py",
+        "/static/..%2flocaldrop/config.py",
+        "/static/%2e%2e%2f%2e%2e%2flocaldrop/main.py",
+        "/static/....//localdrop/config.py",
     ],
 )
 def test_static_mount_blocks_path_traversal(client: TestClient, path: str) -> None:

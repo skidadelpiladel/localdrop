@@ -9,11 +9,11 @@ import logging
 import pytest
 from starlette.websockets import WebSocketState
 
-from app.config import Settings
-from app.devices.manager import DeviceManager
-from app.devices.models import DeviceStatus
-from app.errors import WS_CLOSE_GOING_AWAY
-from app.websocket.handlers import (
+from localdrop.config import Settings
+from localdrop.devices.manager import DeviceManager
+from localdrop.devices.models import DeviceStatus
+from localdrop.errors import WS_CLOSE_GOING_AWAY
+from localdrop.websocket.handlers import (
     ConnectionHub,
     heartbeat_interval,
     run_sweeper,
@@ -318,7 +318,7 @@ def test_run_sweeper_survives_a_failing_pass(
             await task
         assert calls >= 2
 
-    monkeypatch.setattr("app.websocket.handlers.sweep_once", exploding_once)
+    monkeypatch.setattr("localdrop.websocket.handlers.sweep_once", exploding_once)
     with caplog.at_level(logging.ERROR, logger="localdrop.websocket"):
         run(scenario())
     assert any("sweeper_failed" in record.getMessage() for record in caplog.records)

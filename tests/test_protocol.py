@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from app.errors import WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_POLICY_VIOLATION, ProtocolError
-from app.websocket.protocol import Ping, Pong, Rename, parse_client_message
+from localdrop.errors import WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_POLICY_VIOLATION, ProtocolError
+from localdrop.websocket.protocol import Ping, Pong, Rename, parse_client_message
 
 
 def test_parses_ping() -> None:

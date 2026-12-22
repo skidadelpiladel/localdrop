@@ -2,7 +2,7 @@
 
 ## Scope
 
-Milestone 1 is a device-presence foundation. It serves a dark dashboard, tracks
+The initial 0.1 foundation is device presence. It serves a dark dashboard, tracks
 browser sessions as devices, keeps presence current over WebSockets, and
 advertises the host via mDNS. File transfer is intentionally absent; only the
 validation and containment primitives transfer code will depend on are present.
@@ -11,27 +11,40 @@ validation and containment primitives transfer code will depend on are present.
 
 | Path | Responsibility |
 | --- | --- |
-| `app/main.py` | App factory, lifespan, HTTP routes, security headers, exception mapping. |
-| `app/__main__.py` | CLI parsing, configuration errors, banner, Uvicorn launch. |
-| `app/config.py` | Frozen, validated `Settings` from `LOCALDROP_*` env vars. |
-| `app/errors.py` | Typed error hierarchy, WebSocket close codes, error payload helpers. |
-| `app/logging_setup.py` | JSON/text structured logging on one root handler. |
-| `app/security.py` | Session/device token generation, cookie name, constant-time compare. |
-| `app/net.py` | Best-effort LAN IPv4 discovery for banner, `/api/lan`, and mDNS. |
-| `app/devices/models.py` | `Device`, `DeviceStatus`, public serialisation. |
-| `app/devices/validation.py` | Strict display-name normalisation and validation. |
-| `app/devices/manager.py` | In-memory registry: identity, attach/detach, touch, sweep, snapshot. |
-| `app/websocket/protocol.py` | Strict JSON frame parser and message dataclasses. |
-| `app/websocket/handlers.py` | Connection hub, `/ws` endpoint, receive loop, sweeper. |
-| `app/discovery/mdns.py` | Zeroconf registration for `_localdrop._tcp.local.`. |
-| `app/transfers/validation.py` | Transfer IDs and cross-platform safe filenames. |
-| `app/transfers/storage.py` | `StorageRoot.resolve` containment check. |
-| `static/` | Dashboard HTML, CSS, vanilla JS, favicon. |
+| `localdrop/main.py` | App factory, lifespan, HTTP routes, security headers, exception mapping. |
+| `localdrop/__main__.py` | CLI parsing, configuration errors, banner, Uvicorn launch. |
+| `localdrop/config.py` | Frozen, validated `Settings` from `LOCALDROP_*` env vars. |
+| `localdrop/errors.py` | Typed error hierarchy, WebSocket close codes, error payload helpers. |
+| `localdrop/logging_setup.py` | JSON/text structured logging on one root handler. |
+| `localdrop/security.py` | Session/device token generation, cookie name, constant-time compare. |
+| `localdrop/net.py` | Best-effort LAN IPv4 discovery for banner, `/api/lan`, and mDNS. |
+| `localdrop/devices/models.py` | `Device`, `DeviceStatus`, public serialisation. |
+| `localdrop/devices/validation.py` | Strict display-name normalisation and validation. |
+| `localdrop/devices/manager.py` | In-memory registry: identity, attach/detach, touch, sweep, snapshot. |
+| `localdrop/websocket/protocol.py` | Strict JSON frame parser and message dataclasses. |
+| `localdrop/websocket/handlers.py` | Connection hub, `/ws` endpoint, receive loop, sweeper. |
+| `localdrop/discovery/mdns.py` | Zeroconf registration for `_localdrop._tcp.local.`. |
+| `localdrop/transfers/validation.py` | Transfer IDs and cross-platform safe filenames. |
+| `localdrop/transfers/storage.py` | `StorageRoot.resolve` containment check. |
+| `localdrop/static/` | Packaged dashboard HTML, CSS, vanilla JS, favicon. |
+| `scripts/smoke_installed.py` | Clean-venv installed-wheel smoke test. |
 | `tests/` | Pytest suite with fakes for clock, Zeroconf, and sockets. |
 
 No module holds mutable global state. Collaborators are created in
-`create_app()` and stored on `app.state.localdrop` as `AppRuntime`; routes and
-the WebSocket endpoint receive them through closures.
+`create_app()` and stored on the FastAPI instance's `state.localdrop` as
+`AppRuntime`; routes and the WebSocket endpoint receive them through closures.
+
+## Packaging
+
+Frontend files live inside the `localdrop` package and are resolved with
+`importlib.resources`, so source checkouts and installed wheels serve the same
+assets. The wheel includes `localdrop/static/` automatically through Hatch's
+package selection. The console script is `localdrop = localdrop.__main__:main`,
+and `python -m localdrop` is equivalent. Building with `uv build` produces both
+sdist and wheel; `scripts/smoke_installed.py` installs the wheel into a clean
+temporary virtualenv, imports it outside the repository, starts the server, and
+checks health plus dashboard/static assets. CI runs this on Linux, Windows, and
+macOS.
 
 ## Lifecycle
 
@@ -39,7 +52,7 @@ the WebSocket endpoint receive them through closures.
 create_app(settings)
   ├─ configure_logging()
   ├─ build DeviceManager, ConnectionHub, MdnsAdvertiser
-  ├─ load static/index.html (fails fast if missing)
+  ├─ load packaged static/index.html (fails fast if missing)
   └─ register lifespan, routes, middleware
 
 startup
@@ -178,16 +191,15 @@ tested so future endpoints start from safe defaults:
 ## Platform assumptions and limitations
 
 - Code uses only Python standard library, FastAPI/Starlette, Uvicorn, and
-  Zeroconf; no platform-specific syscalls. `app/net.py` probes UDP routes using
+  Zeroconf; no platform-specific syscalls. `localdrop/net.py` probes UDP routes using
   RFC 5737 documentation addresses and falls back to hostname resolution.
 - Cookie attributes work across Linux, Windows, and macOS browsers; `Secure` is
   intentionally off because LAN deployments use plain HTTP.
 - Display names are measured in Unicode characters, while filenames (future)
   are measured in UTF-8 bytes for filesystem compatibility.
-- Actual behavior was verified on Linux with Python 3.14 and fakes for mDNS.
-  Windows and macOS were not executed during Milestone 1; firewall prompts,
-  local-network permission dialogs, and multicast behavior there remain
-  unverified.
+- Actual behavior is tested on Linux, Windows, and macOS via CI, with fakes for
+  mDNS. Real multicast, firewall prompts, and local-network permission dialogs
+  have not been verified on every OS/network combination.
 - mDNS advertises IPv4 only. IPv6-only networks need a manual URL.
 - Presence is memory-only and reset on restart; clients recover by reloading.
 
@@ -205,3 +217,7 @@ tested so future endpoints start from safe defaults:
   behavior, sweep broadcast, and sweeper resilience.
 - `tests/test_websocket.py` covers authentication, frame validation, close
   codes, multi-client updates, multi-tab replacement, and credential secrecy.
+- `tests/test_packaging.py` checks package resources, version metadata, the
+  module entry point, and that no legacy `app` imports remain.
+- CI runs the suite and lint on Linux, Windows, and macOS for Python 3.11–3.14,
+  then builds sdist/wheel and runs `scripts/smoke_installed.py` on each OS.

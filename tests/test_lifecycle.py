@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
-from app.discovery.mdns import MdnsAdvertiser
-from app.errors import DiscoveryError
-from app.main import create_app
+from localdrop.config import Settings
+from localdrop.discovery.mdns import MdnsAdvertiser
+from localdrop.errors import DiscoveryError
+from localdrop.main import create_app
 from tests.conftest import extra_client
 
 
@@ -54,7 +54,7 @@ def test_shutdown_closes_sockets_and_clears_devices() -> None:
 
 
 def test_shutdown_is_idempotent() -> None:
-    from app.main import _shutdown
+    from localdrop.main import _shutdown
 
     app = create_app(quiet_settings())
     with TestClient(app):

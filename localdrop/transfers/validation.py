@@ -12,7 +12,7 @@ import secrets
 import unicodedata
 from typing import Final
 
-from app.errors import ValidationError
+from localdrop.errors import ValidationError
 
 #: Entropy behind a transfer identifier (128 bits, URL-safe).
 TRANSFER_ID_BYTES: Final = 16

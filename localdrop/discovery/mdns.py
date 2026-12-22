@@ -13,11 +13,11 @@ from typing import Final
 
 from zeroconf import ServiceInfo, Zeroconf
 
-from app import __version__
-from app.config import Settings
-from app.errors import DiscoveryError
-from app.logging_setup import get_logger
-from app.net import local_ipv4_addresses
+from localdrop import __version__
+from localdrop.config import Settings
+from localdrop.errors import DiscoveryError
+from localdrop.logging_setup import get_logger
+from localdrop.net import local_ipv4_addresses
 
 logger = get_logger("discovery.mdns")
 

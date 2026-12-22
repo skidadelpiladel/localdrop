@@ -17,11 +17,11 @@ from typing import Any
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from app import __version__
-from app.config import Settings
-from app.devices.manager import DeviceManager
-from app.devices.models import Device
-from app.errors import (
+from localdrop import __version__
+from localdrop.config import Settings
+from localdrop.devices.manager import DeviceManager
+from localdrop.devices.models import Device
+from localdrop.errors import (
     WS_CLOSE_GOING_AWAY,
     WS_CLOSE_POLICY_VIOLATION,
     WS_CLOSE_UNAUTHORIZED,
@@ -29,9 +29,9 @@ from app.errors import (
     ProtocolError,
     ValidationError,
 )
-from app.logging_setup import get_logger
-from app.security import SESSION_COOKIE
-from app.websocket.protocol import Ping, Pong, error_payload, parse_client_message
+from localdrop.logging_setup import get_logger
+from localdrop.security import SESSION_COOKIE
+from localdrop.websocket.protocol import Ping, Pong, error_payload, parse_client_message
 
 logger = get_logger("websocket")
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.__main__ import main
+from localdrop.__main__ import main
 
 
 def test_cli_rejects_invalid_port(capsys: pytest.CaptureFixture[str]) -> None:
@@ -27,7 +27,7 @@ def test_cli_passes_overrides_to_server_app(monkeypatch: pytest.MonkeyPatch) -> 
         captured["app"] = app
         captured.update(kwargs)
 
-    monkeypatch.setattr("app.__main__.uvicorn.run", fake_run)
+    monkeypatch.setattr("localdrop.__main__.uvicorn.run", fake_run)
     code = main(
         [
             "--host",

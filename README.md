@@ -1,7 +1,7 @@
 # LocalDrop
 
 AirDrop-like local network file sharing through a browser. **Version 0.1.0** is
-the Milestone 1 foundation: a dark, responsive device-presence dashboard with
+the initial foundation: a dark, responsive device-presence dashboard with
 WebSocket updates, heartbeat-based staleness detection, and mDNS service
 advertisement.
 
@@ -42,7 +42,7 @@ to the network unless you explicitly opt in.
 # Local-only dashboard
 localdrop
 # or
-python -m app
+python -m localdrop
 
 # Reachable from other devices on the LAN
 localdrop --host 0.0.0.0 --port 8000
@@ -150,16 +150,32 @@ rejected with a close code (`1008`, `1009`, or `1003`).
 - CSP (`default-src 'self'`), `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, COOP/CORP, and `no-store` on API responses.
 - Static file serving rejects traversal attempts; future file writes must go
-  through `app.transfers.storage.StorageRoot`.
+  through `localdrop.transfers.storage.StorageRoot`.
 - Files are never executed. Future transfers will require an unpredictable
   transfer ID plus explicit receiver approval.
 - Cookies are not marked `Secure` because local-network traffic is plain HTTP.
 
+## Building and packaging
+
+The dashboard assets are bundled inside the `localdrop` package, so an installed
+wheel is self-contained.
+
+```bash
+uv build                                    # writes wheel and sdist to dist/
+python scripts/smoke_installed.py           # installs dist wheel into a clean temp venv
+```
+
+The smoke script runs completely outside the repository, verifies the
+`localdrop` console script and `python -m localdrop`, starts the installed
+server, and checks `/api/health`, the dashboard, and packaged static assets.
+GitHub Actions runs tests and lint on Linux, Windows, and macOS for Python
+3.11–3.14, and runs the wheel smoke test on all three operating systems.
+
 ## Testing
 
 ```bash
-.venv/bin/python -m pytest
-.venv/bin/ruff check .
+uv run pytest
+uv run ruff check .
 ```
 
 The suite uses Starlette's in-process `TestClient`, a fake clock, and fake
@@ -185,10 +201,9 @@ Development only: `pytest`, `httpx`, `ruff`.
   design.
 - Device registration happens on `GET /` (a GET with a side effect), chosen so
   the dashboard and cookie bootstrap in one round trip.
-- mDNS behavior has been unit-tested with fakes, not verified against every
-  OS/network combination. Linux/Windows/macOS code paths use only standard
-  library and Zeroconf abstractions, but only Linux was exercised during this
-  milestone.
+- mDNS behavior is unit-tested with fakes. The test suite runs on Linux, Windows,
+  and macOS via CI, but real multicast, firewall prompts, and local-network
+  permissions have not been verified on every OS/network combination.
 
 ## Next milestone
 
@@ -198,7 +213,7 @@ Milestone 2: explicit, consent-based file transfer. Proposed scope:
    transfer ID, short expiry, and visible sender name.
 2. Receiver approval in the dashboard; deny-by-default.
 3. Streaming upload and download over HTTP into a containered inbox, with
-   filename validation and size limits already prepared in `app/transfers/`.
+   filename validation and size limits already prepared in `localdrop/transfers/`.
 4. Progress and completion events over the existing WebSocket hub.
 5. Tests for authorization bypass, path traversal, oversized files, and
    interruption/resume behavior.

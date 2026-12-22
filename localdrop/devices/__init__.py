@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from app.devices.manager import DeviceManager, SweepReport
-from app.devices.models import Device, DeviceStatus
-from app.devices.validation import default_display_name, normalize_display_name
+from localdrop.devices.manager import DeviceManager, SweepReport
+from localdrop.devices.models import Device, DeviceStatus
+from localdrop.devices.validation import default_display_name, normalize_display_name
 
 __all__ = [
     "Device",

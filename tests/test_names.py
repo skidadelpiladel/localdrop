@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.devices.validation import default_display_name, normalize_display_name
-from app.errors import ValidationError
+from localdrop.devices.validation import default_display_name, normalize_display_name
+from localdrop.errors import ValidationError
 
 
 @pytest.mark.parametrize(

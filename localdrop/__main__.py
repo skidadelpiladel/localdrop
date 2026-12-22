@@ -1,4 +1,4 @@
-"""Console entry point: ``localdrop`` and ``python -m app``."""
+"""Console entry point: ``localdrop`` and ``python -m localdrop``."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from typing import Any
 
 import uvicorn
 
-from app import __version__
-from app.config import Settings
-from app.errors import ConfigurationError, LocalDropError
-from app.main import create_app
-from app.net import local_ipv4_addresses
+from localdrop import __version__
+from localdrop.config import Settings
+from localdrop.errors import ConfigurationError, LocalDropError
+from localdrop.main import create_app
+from localdrop.net import local_ipv4_addresses
 
 
 def build_parser() -> argparse.ArgumentParser:

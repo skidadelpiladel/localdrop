@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.errors import StorageError
-from app.transfers.validation import validate_filename
+from localdrop.errors import StorageError
+from localdrop.transfers.validation import validate_filename
 
 
 @dataclass(frozen=True, slots=True)

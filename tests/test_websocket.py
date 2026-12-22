@@ -6,12 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app.devices.models import PUBLIC_DEVICE_FIELDS
-from app.errors import (
+from localdrop.devices.models import PUBLIC_DEVICE_FIELDS
+from localdrop.errors import (
     WS_CLOSE_MESSAGE_TOO_BIG,
     WS_CLOSE_POLICY_VIOLATION,
 )
-from app.security import SESSION_COOKIE
+from localdrop.security import SESSION_COOKIE
 from tests.conftest import extra_client, read_until
 
 ALLOWED_DEVICE_KEYS = PUBLIC_DEVICE_FIELDS | {"is_self"}

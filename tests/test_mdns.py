@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from app.config import Settings
-from app.discovery.mdns import SERVICE_TYPE, MdnsAdvertiser
-from app.errors import DiscoveryError
+from localdrop.config import Settings
+from localdrop.discovery.mdns import SERVICE_TYPE, MdnsAdvertiser
+from localdrop.errors import DiscoveryError
 
 
 class FakeZeroconf:

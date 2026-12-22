@@ -15,12 +15,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.config import Settings
-from app.devices.models import Device, DeviceStatus
-from app.devices.validation import default_display_name, normalize_display_name
-from app.errors import DeviceLimitReached, DeviceNotFound
-from app.logging_setup import get_logger
-from app.security import new_device_id, new_session_id
+from localdrop.config import Settings
+from localdrop.devices.models import Device, DeviceStatus
+from localdrop.devices.validation import default_display_name, normalize_display_name
+from localdrop.errors import DeviceLimitReached, DeviceNotFound
+from localdrop.logging_setup import get_logger
+from localdrop.security import new_device_id, new_session_id
 
 logger = get_logger("devices.manager")
 

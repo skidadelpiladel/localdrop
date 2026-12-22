@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.config import DEFAULT_HOST, DEFAULT_PORT, Settings
-from app.errors import ConfigurationError
+from localdrop.config import DEFAULT_HOST, DEFAULT_PORT, Settings
+from localdrop.errors import ConfigurationError
 
 
 def test_defaults_are_safe() -> None:

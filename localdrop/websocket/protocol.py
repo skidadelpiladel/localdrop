@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass
 from typing import Final, Literal, NoReturn
 
-from app.errors import WS_CLOSE_MESSAGE_TOO_BIG, ProtocolError
+from localdrop.errors import WS_CLOSE_MESSAGE_TOO_BIG, ProtocolError
 
 SUPPORTED_TYPES: Final = frozenset({"ping", "pong", "rename"})
 
