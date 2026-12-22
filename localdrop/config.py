@@ -101,6 +101,10 @@ class Settings:
     rate_limit_window_seconds: float = 60.0
     #: Per-session cap on pending transfer offers (enforced once offers exist).
     max_pending_offers_per_session: int = 8
+    transfer_root: str = "~/LocalDrop"
+    max_file_size_bytes: int = 2_147_483_648
+    max_concurrent_transfers: int = 4
+    max_storage_bytes: int = 10_737_418_240
     #: Advertise the service over mDNS (only effective on a non-loopback bind).
     mdns_enabled: bool = True
     log_level: str = "INFO"
@@ -174,6 +178,12 @@ class Settings:
             raise ConfigurationError("max_pending_offers_per_session must be an integer")
         if not 1 <= self.max_pending_offers_per_session <= 1024:
             raise ConfigurationError("max_pending_offers_per_session must be between 1 and 1024")
+        if not self.transfer_root.strip():
+            raise ConfigurationError("transfer_root must not be empty")
+        for name in ("max_file_size_bytes", "max_concurrent_transfers", "max_storage_bytes"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigurationError(f"{name} must be a positive integer")
 
         log_level = self.log_level.strip().upper()
         if log_level not in LOG_LEVELS:
@@ -239,6 +249,10 @@ class Settings:
             max_pending_offers_per_session=_read_int(
                 env, "LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION", 8
             ),
+            transfer_root=_read_str(env, "LOCALDROP_TRANSFER_ROOT", "~/LocalDrop"),
+            max_file_size_bytes=_read_int(env, "LOCALDROP_MAX_FILE_SIZE_BYTES", 2_147_483_648),
+            max_concurrent_transfers=_read_int(env, "LOCALDROP_MAX_CONCURRENT_TRANSFERS", 4),
+            max_storage_bytes=_read_int(env, "LOCALDROP_MAX_STORAGE_BYTES", 10_737_418_240),
             mdns_enabled=_read_bool(env, "LOCALDROP_MDNS", True),
             log_level=_read_str(env, "LOCALDROP_LOG_LEVEL", "INFO"),
             log_format=_read_str(env, "LOCALDROP_LOG_FORMAT", "json"),

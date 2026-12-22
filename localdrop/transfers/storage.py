@@ -1,13 +1,8 @@
-"""Contained filesystem storage.
-
-No upload code exists yet. ``StorageRoot`` is the single place that turns a
-client-supplied filename into an absolute path, and it refuses to leave its
-root. Keeping this rule in one tested function is cheaper than auditing it
-across every future endpoint.
-"""
+"""Contained transfer storage with exclusive temporary files and atomic publish."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,21 +12,39 @@ from localdrop.transfers.validation import validate_filename
 
 @dataclass(frozen=True, slots=True)
 class StorageRoot:
-    """A directory that client-supplied names may never escape."""
-
     root: Path
 
     def resolve(self, filename: str) -> Path:
-        """Resolve ``filename`` inside the root.
-
-        Raises:
-            ValidationError: when the filename itself is unacceptable.
-            StorageError: when the resolved path escapes the root (symlinks,
-                race conditions or a future bug in validation).
-        """
         safe_name = validate_filename(filename)
-        root = self.root.resolve()
+        root = self.root.expanduser().resolve()
         candidate = (root / safe_name).resolve()
         if candidate == root or not candidate.is_relative_to(root):
             raise StorageError("resolved path escapes the storage root")
         return candidate
+
+    def temporary(self, transfer_id: str) -> Path:
+        root = self.root.expanduser().resolve()
+        path = root / f".{transfer_id}.part"
+        if not path.parent.is_relative_to(root):
+            raise StorageError("temporary path escapes storage root")
+        return path
+
+    def open_temporary(self, transfer_id: str):
+        self.root.expanduser().mkdir(parents=True, exist_ok=True)
+        if not self.root.expanduser().is_dir():
+            raise StorageError("storage root is not a directory")
+        return self.temporary(transfer_id).open("xb")
+
+    def finalize(self, transfer_id: str, filename: str) -> Path:
+        source, target = self.temporary(transfer_id), self.resolve(filename)
+        if target.exists():
+            raise StorageError("destination already exists")
+        try:
+            os.link(source, target)
+            source.unlink()
+        except OSError as exc:
+            raise StorageError("could not atomically finalize transfer") from exc
+        return target
+
+    def discard(self, transfer_id: str) -> None:
+        self.temporary(transfer_id).unlink(missing_ok=True)

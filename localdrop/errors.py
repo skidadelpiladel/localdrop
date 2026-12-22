@@ -69,3 +69,7 @@ class DiscoveryError(LocalDropError):
 
 class StorageError(LocalDropError):
     """A path could not be resolved inside the configured storage root."""
+
+
+class TransferError(LocalDropError):
+    """A transfer lifecycle or quota operation was rejected."""

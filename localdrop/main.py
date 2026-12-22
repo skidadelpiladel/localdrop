@@ -37,6 +37,7 @@ from localdrop.http_security import RateLimiter, SecurityMiddleware, SecurityPol
 from localdrop.logging_setup import configure_logging, get_logger
 from localdrop.net import local_ipv4_addresses
 from localdrop.security import SESSION_COOKIE
+from localdrop.transfers import StorageRoot, TransferManager
 from localdrop.websocket.handlers import ConnectionHub, build_websocket_endpoint, run_sweeper
 
 logger = get_logger("localdrop")
@@ -72,6 +73,7 @@ class AppRuntime:
     started_at: datetime
     index_html: str
     static_dir: Path
+    transfers: TransferManager
     sweeper: asyncio.Task[None] | None = None
 
 
@@ -107,6 +109,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started_at=datetime.now(UTC),
         index_html=_load_index(INDEX_FILE),
         static_dir=STATIC_DIR,
+        transfers=TransferManager(
+            StorageRoot(Path(settings.transfer_root).expanduser()),
+            max_file_size=settings.max_file_size_bytes,
+            max_pending_per_device=settings.max_pending_offers_per_session,
+            max_concurrent=settings.max_concurrent_transfers,
+            max_storage_bytes=settings.max_storage_bytes,
+        ),
     )
 
     @contextlib.asynccontextmanager
@@ -206,9 +215,7 @@ def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
     @app.post("/api/session")
     async def create_session(request: Request) -> Response:
         """Explicitly create or reuse this browser's session and return its CSRF token."""
-        device, created = await runtime.manager.ensure_session(
-            request.cookies.get(SESSION_COOKIE)
-        )
+        device, created = await runtime.manager.ensure_session(request.cookies.get(SESSION_COOKIE))
         response = JSONResponse(
             {
                 "device": {**device.public_view(), "is_self": True},

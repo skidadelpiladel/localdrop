@@ -83,7 +83,11 @@ constructed.
 | `LOCALDROP_TRUSTED_HOSTS` | empty | Extra comma-separated hostnames/IPs accepted in `Host`/`Origin`. |
 | `LOCALDROP_RATE_LIMIT_REQUESTS` | `120` | Per-client HTTP/WebSocket request budget per window. |
 | `LOCALDROP_RATE_LIMIT_WINDOW` | `60` | Sliding rate-limit window, in seconds. |
-| `LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION` | `8` | Pending offer cap per session (enforced when offers exist). |
+| `LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION` | `8` | Pending offer cap per receiver. |
+| `LOCALDROP_TRANSFER_ROOT` | `~/LocalDrop` | Local storage root; paths are never returned to clients. |
+| `LOCALDROP_MAX_FILE_SIZE_BYTES` | `2147483648` | Maximum offered file size (2 GiB). |
+| `LOCALDROP_MAX_CONCURRENT_TRANSFERS` | `4` | Maximum approved transfers in memory. |
+| `LOCALDROP_MAX_STORAGE_BYTES` | `10737418240` | Reserved storage quota (10 GiB). |
 | `LOCALDROP_MDNS` | `true` | Advertise over mDNS when bound to a non-loopback address. |
 | `LOCALDROP_LOG_LEVEL` | `INFO` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, or `DEBUG`. |
 | `LOCALDROP_LOG_FORMAT` | `json` | `json` or `text`. |
