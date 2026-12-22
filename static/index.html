@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>LocalDrop</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/css/app.css" />
+    <script src="/static/js/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#devices">Skip to nearby devices</a>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__name">LocalDrop</span>
+        <span class="brand__version" id="version">v0.1.0</span>
+      </div>
+
+      <div class="topbar__right">
+        <span class="pill" id="connection" data-state="connecting" role="status" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="connection-label">Connecting</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="identity surface" aria-labelledby="identity-title">
+        <div class="avatar avatar--self" id="self-avatar" aria-hidden="true">?</div>
+
+        <div class="identity__body">
+          <div class="identity__head">
+            <h2 class="identity__title" id="identity-title">This device</h2>
+            <span class="tag" id="self-id" hidden></span>
+          </div>
+
+          <label class="field" for="name-input">
+            <span class="field__label">Display name</span>
+            <div class="field__row">
+              <input
+                class="field__input"
+                id="name-input"
+                name="display-name"
+                type="text"
+                maxlength="32"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="Name your device"
+                aria-describedby="name-hint name-error"
+              />
+              <span class="field__count" id="name-count" aria-hidden="true">0/32</span>
+              <button class="button" id="name-save" type="button" disabled>Save</button>
+            </div>
+            <span class="field__hint" id="name-hint">
+              Shown to other devices on this network. Press Enter or Save to apply.
+            </span>
+            <span class="field__error" id="name-error" role="alert"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="devices" id="devices" aria-labelledby="devices-title">
+        <div class="section-head">
+          <h2 class="section-head__title" id="devices-title">Nearby devices</h2>
+          <span class="section-head__meta" id="device-count" aria-live="polite">No devices yet</span>
+        </div>
+
+        <div class="device-grid" id="device-grid" role="list" aria-live="polite"></div>
+
+        <div class="empty" id="empty-state">
+          <div class="empty__icon" aria-hidden="true">
+            <span class="dot dot--ring"></span>
+          </div>
+          <p class="empty__title">No other devices yet</p>
+          <p class="empty__copy">
+            Open this address on a phone, tablet or another computer on the same network and it
+            will show up here automatically.
+          </p>
+        </div>
+      </section>
+
+      <section class="lan surface" id="lan" hidden aria-labelledby="lan-title">
+        <div>
+          <h2 class="lan__title" id="lan-title">Open LocalDrop on another device</h2>
+          <p class="lan__copy">Type one of these addresses into a browser on the same network.</p>
+        </div>
+        <ul class="lan__list" id="lan-list"></ul>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>LocalDrop 0.1.0 — device presence only. File transfer ships in the next milestone.</span>
+    </footer>
+
+    <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>
+
+    <template id="device-card-template">
+      <article class="device" role="listitem">
+        <div class="device__top">
+          <span class="avatar" data-avatar></span>
+          <span class="tag tag--self" data-self hidden>This device</span>
+        </div>
+        <div class="device__name" data-name></div>
+        <div class="device__meta">
+          <span class="device__state" data-state>
+            <span class="dot" data-dot></span>
+            <span data-state-label></span>
+          </span>
+          <span class="device__seen" data-seen></span>
+        </div>
+      </article>
+    </template>
+  </body>
+</html>
