@@ -2,10 +2,11 @@
 
 ## Scope
 
-The initial 0.1 foundation is device presence. It serves a dark dashboard, tracks
-browser sessions as devices, keeps presence current over WebSockets, and
-advertises the host via mDNS. File transfer is intentionally absent; only the
-validation and containment primitives transfer code will depend on are present.
+The initial 0.1 foundation is device presence plus the Milestone 2 network
+security baseline. It serves a dark dashboard, tracks browser sessions as
+devices, keeps presence current over WebSockets, and advertises the host via
+mDNS. File transfer is intentionally absent; only the validation and
+containment primitives transfer code will depend on are present.
 
 ## Module map
 
@@ -16,8 +17,9 @@ validation and containment primitives transfer code will depend on are present.
 | `localdrop/config.py` | Frozen, validated `Settings` from `LOCALDROP_*` env vars. |
 | `localdrop/errors.py` | Typed error hierarchy, WebSocket close codes, error payload helpers. |
 | `localdrop/logging_setup.py` | JSON/text structured logging on one root handler. |
-| `localdrop/security.py` | Session/device token generation, cookie name, constant-time compare. |
-| `localdrop/net.py` | Best-effort LAN IPv4 discovery for banner, `/api/lan`, and mDNS. |
+| `localdrop/security.py` | Session/CSRF/device token helpers, strict Host/Origin parsing, trusted-host set. |
+| `localdrop/http_security.py` | Trusted `Host`/`Origin` policy, per-client rate limiter, CSRF middleware. |
+| `localdrop/net.py` | Best-effort LAN IPv4 discovery for banner, `/api/lan`, trusted hosts, and mDNS. |
 | `localdrop/devices/models.py` | `Device`, `DeviceStatus`, public serialisation. |
 | `localdrop/devices/validation.py` | Strict display-name normalisation and validation. |
 | `localdrop/devices/manager.py` | In-memory registry: identity, attach/detach, touch, sweep, snapshot. |
@@ -51,9 +53,10 @@ macOS.
 ```
 create_app(settings)
   ├─ configure_logging()
-  ├─ build DeviceManager, ConnectionHub, MdnsAdvertiser
+  ├─ derive SecurityPolicy trusted hosts (loopback, bind host, LAN IPs, trusted_hosts)
+  ├─ build DeviceManager, ConnectionHub, MdnsAdvertiser, RateLimiter
   ├─ load packaged static/index.html (fails fast if missing)
-  └─ register lifespan, routes, middleware
+  └─ register lifespan, routes, SecurityMiddleware, SecurityHeadersMiddleware
 
 startup
   ├─ log bind address and exposure warning if non-loopback
@@ -73,21 +76,68 @@ shutdown
 
 ## Identity model
 
-- On `GET /` the server checks the `localdrop_session` cookie. A known session
-  resolves to its device; an unknown or missing one causes a new session and
-  device to be created, and the response sets a fresh cookie.
-- Session tokens are 256-bit `secrets.token_urlsafe` values. They live only in
-  the `HttpOnly`, `SameSite=Lax` cookie and the in-memory registry. They are
-  never exposed via API, WebSocket, or logs.
+- `GET /` serves the static dashboard only. It creates no session, sets no
+  cookie, and does not consume device capacity.
+- `POST /api/session` is the explicit session bootstrap. A known
+  `localdrop_session` cookie resolves to its existing device; a missing or
+  unknown cookie creates a new session/device and sets the cookie. The response
+  returns `device` (`is_self: true`), the per-session `csrf_token`, and
+  `created`. Multiple tabs may call it repeatedly and share one session and
+  token.
+- Session and CSRF tokens are independent 256-bit `secrets.token_urlsafe`
+  values minted server-side. Session tokens live only in the `HttpOnly`,
+  `SameSite=Lax` cookie and the in-memory registry; clients cannot supply or
+  read them. CSRF tokens are stored on the server-side device and returned
+  only by `POST /api/session`; they are never broadcast over WebSocket, exposed
+  in device views/health, or written to logs.
 - Public device IDs are 6 random bytes as hex (12 characters). They are the only
   identifier broadcast to other clients.
 - Existing sessions can reconnect without consuming capacity. Unknown cookies
-  are treated as new sessions rather than trusted.
+  are treated as new sessions rather than trusted. Session and CSRF state is
+  in-memory, so after a restart an open dashboard gets WebSocket close `4401`
+  and re-runs `POST /api/session`.
 - `POST /api/device/name` and the WebSocket `rename` message only change the
-  calling session's device.
+  calling session's device. HTTP renames require the session cookie and the
+  matching `X-CSRF-Token` header.
 - Multiple tabs share a cookie. The newest WebSocket replaces the previous one
   (old socket closed with `1008`); only the replacement socket can mark the
   device offline.
+
+## Network security
+
+`SecurityMiddleware` wraps every HTTP request and WebSocket upgrade before
+routing. Its checks run in a fixed order:
+
+1. **Per-client rate limit.** A sliding-window in-memory limiter keys on the
+   ASGI client IP (forwarded headers are never trusted), bounded to 4096
+   tracked keys by pruning stale entries and evicting the least recently active
+   key. Exceeded HTTP requests get `429 rate_limited` with `Retry-After`;
+   exceeded WebSocket upgrades are refused with `4429`.
+2. **Trusted `Host`.** The header must parse to a bare hostname/IP plus a port
+   matching `LOCALDROP_PORT`, with no wildcards. The allowlist is always
+   loopback (`localhost`, `127.0.0.1`, `::1`) plus the concrete bind host, plus
+   detected IPv4 interface addresses when bound off-loopback (LAN access), plus
+   configured `trusted_hosts`. Forged hosts and DNS-rebinding attempts get
+   `403 invalid_host` (or WebSocket close `4403`).
+3. **Strict `Origin`.** When present on an HTTP request, and always for a
+   WebSocket upgrade, `Origin` must be exactly
+   `http://<request-host>:<request-port>` using the already-validated Host.
+   `null`, `https`, other hosts/ports, malformed values, and cross-origin
+   requests get `403 invalid_origin` (or WebSocket close `4403`). Non-browser
+   HTTP clients may omit `Origin`. No CORS headers are emitted, so wildcard
+   CORS is impossible.
+4. **CSRF on mutations.** Unsafe HTTP methods under `/api/*`, except the
+   `POST /api/session` bootstrap, require a valid session cookie and a matching
+   `X-CSRF-Token` header compared in constant time. Missing session yields
+   `409 no_session`; missing/empty header yields `403 csrf_missing`; a token
+   from another session or a wrong value yields `403 csrf_invalid`.
+
+Limits: `max_devices` caps tracked sessions/devices and returns
+`503 device_limit_reached`; `rate_limit_requests` /
+`rate_limit_window_seconds` drive the request limiter;
+`max_pending_offers_per_session` is validated and reserved for transfer offers
+in Milestone 3. Error responses from the security layer still receive the
+standard hardening headers through `SecurityHeadersMiddleware`.
 
 ## Presence and heartbeat
 
@@ -132,8 +182,9 @@ Server → client:
 
 Malformed JSON, missing/unknown types, and invalid payload shapes send `error`
 and close with `1008`. Oversized frames close with `1009`. Binary frames send
-`error` and close with `1003`. Missing or unknown session cookies are refused
-before the upgrade with close code `4401`.
+`error` and close with `1003`. Invalid `Host`/`Origin` upgrades are rejected
+before routing with `4403`; rate-limited upgrades with `4429`; missing or
+unknown session cookies are refused before the upgrade with `4401`.
 
 Public device objects contain exactly `id`, `name`, `status`, `connected_at`,
 `last_seen`, plus a per-recipient `is_self`. No session token, address, or
@@ -174,19 +225,36 @@ tested so future endpoints start from safe defaults:
 ## Security boundaries
 
 - **Network:** loopback bind default; LAN exposure is an explicit operator
-  choice. No authentication is claimed against other hosts on the LAN — any LAN
-  client can open the dashboard and obtain its own session.
+  choice. `Host` validation blocks DNS rebinding and forged hosts; LAN
+  addresses work automatically, custom names/IPv6 literals are opt-in via
+  `LOCALDROP_TRUSTED_HOSTS`/`--trusted-host`, and wildcards are rejected. No
+  authentication is claimed against other hosts on the LAN — any LAN client
+  can open the dashboard and obtain its own session.
+- **Origin/CORS:** same-origin `Origin` is enforced for WebSocket upgrades and
+  whenever supplied on HTTP; cross-origin state-changing requests and
+  preflights are rejected. No `Access-Control-Allow-Origin` header is ever
+  emitted.
 - **Session:** HttpOnly cookie; not readable by page script, not echoed.
-- **Input:** Pydantic field limits, custom validation, strict WebSocket parser.
+- **CSRF:** per-session 256-bit token bound to the server-side device, required
+  in `X-CSRF-Token` on mutating `/api/*` requests; constant-time comparison;
+  bootstrap `POST /api/session` is Host/Origin/rate-limit protected and returns
+  `no-store` JSON.
+- **Limits:** per-client sliding-window request rate limit (`429 rate_limited`
+  / WS `4429`), device/session cap (`503 device_limit_reached`), message size
+  cap, and a validated/reserved per-session pending-offer cap.
+- **Input:** Pydantic field limits, custom validation, strict WebSocket parser,
+  strict Host/Origin parsing.
 - **Output:** DOMPurify-free by design — all DOM writes use `textContent` and
   `createElement`. CSP forbids inline and third-party scripts.
 - **Headers:** CSP, nosniff, frame denial, referrer policy, COOP/CORP,
-  Permissions-Policy, `Cache-Control: no-store` on API responses.
+  Permissions-Policy, `Cache-Control: no-store` on API responses (including
+  middleware-generated errors).
 - **Static files:** Starlette's `StaticFiles` resolves and contains paths;
   traversal tests cover encoded variants.
 - **Errors:** domain errors map to stable JSON codes without internal details;
   unexpected ones log server-side and return a generic 500.
-- **Logs:** structured with device IDs, never session tokens or paths.
+- **Logs:** structured with device IDs, never session tokens, CSRF tokens, or
+  paths.
 
 ## Platform assumptions and limitations
 
@@ -195,18 +263,25 @@ tested so future endpoints start from safe defaults:
   RFC 5737 documentation addresses and falls back to hostname resolution.
 - Cookie attributes work across Linux, Windows, and macOS browsers; `Secure` is
   intentionally off because LAN deployments use plain HTTP.
+- Trusted LAN addresses are resolved once at startup; interface changes need a
+  restart or an explicit trusted host. The rate limiter and session table are
+  in-process only, so run a single worker; `X-Forwarded-For` and similar
+  headers are not trusted.
 - Display names are measured in Unicode characters, while filenames (future)
   are measured in UTF-8 bytes for filesystem compatibility.
 - Actual behavior is tested on Linux, Windows, and macOS via CI, with fakes for
   mDNS. Real multicast, firewall prompts, and local-network permission dialogs
   have not been verified on every OS/network combination.
 - mDNS advertises IPv4 only. IPv6-only networks need a manual URL.
-- Presence is memory-only and reset on restart; clients recover by reloading.
+- Presence and sessions are memory-only and reset on restart; clients recover
+  by calling `POST /api/session` again.
 
 ## Testing strategy
 
 - `tests/conftest.py` builds a fresh app per test with mDNS and the sweeper
-  effectively disabled; a `FakeClock` drives staleness tests.
+  effectively disabled; a `FakeClock` drives staleness tests. Test clients use
+  a trusted loopback base URL and WebSocket helpers always send a matching
+  `Host` and `Origin` unless a test overrides them.
 - HTTP and WebSocket tests use Starlette's in-process `TestClient`, so no port
   is bound.
 - `tests/test_mdns.py` injects fake Zeroconf/ServiceInfo objects, covering
@@ -217,7 +292,14 @@ tested so future endpoints start from safe defaults:
   behavior, sweep broadcast, and sweeper resilience.
 - `tests/test_websocket.py` covers authentication, frame validation, close
   codes, multi-client updates, multi-tab replacement, and credential secrecy.
+- `tests/test_security.py` covers Host/Origin parsing and allow/deny matrices,
+  DNS-rebinding and cross-origin rejection, no CORS headers, CSRF
+  missing/invalid/cross-session cases, explicit session bootstrap/reuse,
+  expired-session rebootstrap, multi-tab/reconnect flows, LAN host access, and
+  rate-limit/session/device limits.
 - `tests/test_packaging.py` checks package resources, version metadata, the
   module entry point, and that no legacy `app` imports remain.
 - CI runs the suite and lint on Linux, Windows, and macOS for Python 3.11–3.14,
-  then builds sdist/wheel and runs `scripts/smoke_installed.py` on each OS.
+  then builds sdist/wheel and runs `scripts/smoke_installed.py` on each OS; the
+  installed-wheel smoke test also verifies `GET /` has no side effects,
+  session/CSRF CLI flow, forged Host rejection, and cross-origin rejection.

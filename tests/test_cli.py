@@ -39,6 +39,10 @@ def test_cli_passes_overrides_to_server_app(monkeypatch: pytest.MonkeyPatch) -> 
             "debug",
             "--log-format",
             "text",
+            "--trusted-host",
+            "drop.local",
+            "--trusted-host",
+            "192.168.1.20",
         ]
     )
 
@@ -50,6 +54,7 @@ def test_cli_passes_overrides_to_server_app(monkeypatch: pytest.MonkeyPatch) -> 
     assert settings.mdns_enabled is False
     assert settings.log_level == "DEBUG"
     assert settings.log_format == "text"
+    assert settings.trusted_hosts == ("drop.local", "192.168.1.20")
 
 
 def test_version_flag_exits_cleanly() -> None:

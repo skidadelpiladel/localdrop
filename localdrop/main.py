@@ -33,6 +33,7 @@ from localdrop.errors import (
     LocalDropError,
     ValidationError,
 )
+from localdrop.http_security import RateLimiter, SecurityMiddleware, SecurityPolicy
 from localdrop.logging_setup import configure_logging, get_logger
 from localdrop.net import local_ipv4_addresses
 from localdrop.security import SESSION_COOKIE
@@ -90,6 +91,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level, settings.log_format)
 
     manager = DeviceManager(settings)
+    policy = SecurityPolicy(
+        settings,
+        local_addresses=() if settings.is_loopback else local_ipv4_addresses(),
+    )
+    limiter = RateLimiter(
+        limit=settings.rate_limit_requests,
+        window_seconds=settings.rate_limit_window_seconds,
+    )
     runtime = AppRuntime(
         settings=settings,
         manager=manager,
@@ -118,6 +127,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.localdrop = runtime
 
+    # SecurityHeaders is added last so it wraps the security/rate-limit
+    # middleware and hardens their error responses too.
+    app.add_middleware(
+        SecurityMiddleware,
+        policy=policy,
+        manager=manager,
+        limiter=limiter,
+    )
     app.add_middleware(SecurityHeadersMiddleware)
     _register_routes(app, runtime)
     return app
@@ -182,10 +199,23 @@ async def _shutdown(runtime: AppRuntime) -> None:
 
 def _register_routes(app: FastAPI, runtime: AppRuntime) -> None:
     @app.get("/", include_in_schema=False)
-    async def index(request: Request) -> Response:
-        """Serve the dashboard, issuing a session cookie when one is needed."""
-        device, created = await runtime.manager.ensure_session(request.cookies.get(SESSION_COOKIE))
-        response = HTMLResponse(runtime.index_html, headers={"Cache-Control": "no-store"})
+    async def index() -> Response:
+        """Serve the dashboard without creating sessions or setting cookies."""
+        return HTMLResponse(runtime.index_html, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/session")
+    async def create_session(request: Request) -> Response:
+        """Explicitly create or reuse this browser's session and return its CSRF token."""
+        device, created = await runtime.manager.ensure_session(
+            request.cookies.get(SESSION_COOKIE)
+        )
+        response = JSONResponse(
+            {
+                "device": {**device.public_view(), "is_self": True},
+                "csrf_token": device.csrf_token,
+                "created": created,
+            }
+        )
         if created:
             response.set_cookie(
                 SESSION_COOKIE,

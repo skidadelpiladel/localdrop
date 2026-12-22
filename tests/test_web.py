@@ -7,10 +7,12 @@ from fastapi.testclient import TestClient
 
 from localdrop import __version__
 from localdrop.security import SESSION_COOKIE
-from tests.conftest import extra_client
+from tests.conftest import create_session, extra_client
 
 
-def test_index_serves_the_dashboard(client: TestClient) -> None:
+def test_index_serves_the_dashboard_without_side_effects(
+    client: TestClient, runtime
+) -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
@@ -18,41 +20,65 @@ def test_index_serves_the_dashboard(client: TestClient) -> None:
     # The production page must not ship placeholder device data.
     assert "Sample device" not in response.text
     assert "fixture" not in response.text.lower()
+    # GET / must not create a session, set a cookie, or register a device.
+    assert "set-cookie" not in response.headers
+    assert SESSION_COOKIE not in client.cookies
+    assert client.portal is not None
+    assert client.portal.call(runtime.manager.counts) == (0, 0)
 
 
-def test_index_issues_an_httponly_session_cookie(client: TestClient) -> None:
-    response = client.get("/")
+def test_session_endpoint_issues_an_httponly_session_cookie(client: TestClient) -> None:
+    response = client.post("/api/session")
+    assert response.status_code == 200
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{SESSION_COOKIE}=")
     assert "HttpOnly" in cookie
     assert "Path=/" in cookie
     assert "SameSite=lax" in cookie
+    payload = response.json()
+    assert payload["created"] is True
+    assert payload["device"]["is_self"] is True
+    assert len(payload["csrf_token"]) >= 40
+    # The raw session credential is only in the HttpOnly cookie, never in JSON.
+    session_token = client.cookies[SESSION_COOKIE]
+    assert session_token not in response.text
+    assert payload["csrf_token"] != session_token
 
 
-def test_session_cookie_is_reused(client: TestClient) -> None:
-    first = client.get("/")
-    token = first.cookies[SESSION_COOKIE]
-    second = client.get("/")
+def test_session_cookie_and_csrf_token_are_reused(client: TestClient) -> None:
+    first = client.post("/api/session")
+    token = client.cookies[SESSION_COOKIE]
+    csrf = first.json()["csrf_token"]
+    device_id = first.json()["device"]["id"]
+
+    second = client.post("/api/session")
+    assert second.status_code == 200
     assert "set-cookie" not in second.headers
     assert client.cookies[SESSION_COOKIE] == token
+    assert second.json()["created"] is False
+    assert second.json()["csrf_token"] == csrf
+    assert second.json()["device"]["id"] == device_id
 
 
 def test_session_cookie_is_long_and_unpredictable(client: TestClient) -> None:
-    client.get("/")
+    first_session = create_session(client)
     first_token = client.cookies[SESSION_COOKIE]
     assert len(first_token) >= 40
 
     other = extra_client(client.app)
-    other.get("/")
+    other_session = create_session(other)
     assert other.cookies[SESSION_COOKIE] != first_token
+    assert other_session["csrf_token"] != first_session["csrf_token"]
 
 
 def test_unknown_session_cookie_is_replaced(client: TestClient) -> None:
-    client.cookies.set(SESSION_COOKIE, "attacker-supplied-value", domain="testserver")
-    response = client.get("/")
+    client.cookies.set(SESSION_COOKIE, "attacker-supplied-value", domain="127.0.0.1")
+    response = client.post("/api/session")
+    assert response.status_code == 200
     assert "set-cookie" in response.headers
     assert "attacker-supplied-value" not in response.headers["set-cookie"]
     assert response.cookies[SESSION_COOKIE] != "attacker-supplied-value"
+    assert response.json()["created"] is True
 
 
 def test_health_endpoint(client: TestClient) -> None:
@@ -67,8 +93,10 @@ def test_health_endpoint(client: TestClient) -> None:
 
 
 def test_health_reflects_connected_devices(client: TestClient) -> None:
-    client.get("/")
-    with client.websocket_connect("/ws"):
+    create_session(client)
+    from tests.conftest import ws_connect
+
+    with ws_connect(client):
         payload = client.get("/api/health").json()
         assert payload["devices"] == {"online": 1, "total": 1}
 

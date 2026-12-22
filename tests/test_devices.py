@@ -11,7 +11,13 @@ from localdrop.config import Settings
 from localdrop.devices.manager import DeviceManager
 from localdrop.devices.models import PUBLIC_DEVICE_FIELDS, DeviceStatus
 from localdrop.errors import DeviceLimitReached, DeviceNotFound, ValidationError
-from tests.conftest import FakeClock, extra_client
+from tests.conftest import (
+    FakeClock,
+    create_session,
+    csrf_headers,
+    extra_client,
+    make_client,
+)
 
 
 def run(coro):
@@ -167,7 +173,7 @@ def test_counts_reports_online_and_total() -> None:
 
 
 def test_get_devices_marks_self(client: TestClient) -> None:
-    client.get("/")
+    create_session(client)
     payload = client.get("/api/devices").json()
     assert len(payload["devices"]) == 1
     device = payload["devices"][0]
@@ -176,9 +182,9 @@ def test_get_devices_marks_self(client: TestClient) -> None:
 
 
 def test_devices_are_not_shared_between_clients(app, client: TestClient) -> None:
-    client.get("/")
+    create_session(client)
     other = extra_client(app)
-    other.get("/")
+    create_session(other)
     mine = client.get("/api/devices").json()["devices"]
     theirs = other.get("/api/devices").json()["devices"]
     assert len(mine) == 2
@@ -191,8 +197,10 @@ def test_devices_without_session_is_empty(client: TestClient) -> None:
 
 
 def test_set_name_endpoint(client: TestClient) -> None:
-    client.get("/")
-    response = client.post("/api/device/name", json={"name": "  Study   PC  "})
+    session = create_session(client)
+    response = client.post(
+        "/api/device/name", json={"name": "  Study   PC  "}, headers=csrf_headers(session)
+    )
     assert response.status_code == 200
     assert response.json()["device"]["name"] == "Study PC"
     assert response.json()["device"]["is_self"] is True
@@ -201,16 +209,17 @@ def test_set_name_endpoint(client: TestClient) -> None:
 
 
 def test_set_name_rejects_invalid_values(client: TestClient) -> None:
-    client.get("/")
-    blank = client.post("/api/device/name", json={"name": "   "})
+    session = create_session(client)
+    headers = csrf_headers(session)
+    blank = client.post("/api/device/name", json={"name": "   "}, headers=headers)
     assert blank.status_code == 400
     assert blank.json()["error"]["code"] == "invalid_request"
     assert blank.json()["error"]["field"] == "name"
 
-    too_long = client.post("/api/device/name", json={"name": "x" * 33})
+    too_long = client.post("/api/device/name", json={"name": "x" * 33}, headers=headers)
     assert too_long.status_code == 400
 
-    wrong_type = client.post("/api/device/name", json={"name": 7})
+    wrong_type = client.post("/api/device/name", json={"name": 7}, headers=headers)
     assert wrong_type.status_code == 422
 
 
@@ -231,11 +240,11 @@ def test_device_limit_returns_503() -> None:
     from localdrop.main import create_app
 
     app = create_app(limited)
-    with TestClient(app) as first:
-        first.get("/")
+    with make_client(app) as first:
+        create_session(first)
         second = extra_client(app)
-        second.get("/")
+        create_session(second)
         third = extra_client(app)
-        response = third.get("/")
+        response = third.post("/api/session")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "device_limit_reached"

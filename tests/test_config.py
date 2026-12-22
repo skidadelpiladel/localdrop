@@ -28,6 +28,10 @@ def test_from_env_reads_every_supported_variable() -> None:
         "LOCALDROP_MAX_MESSAGE_BYTES": "2048",
         "LOCALDROP_MAX_DEVICES": "8",
         "LOCALDROP_MAX_NAME_LENGTH": "12",
+        "LOCALDROP_TRUSTED_HOSTS": "drop.local, 192.168.1.20 , [2001:db8::1]",
+        "LOCALDROP_RATE_LIMIT_REQUESTS": "25",
+        "LOCALDROP_RATE_LIMIT_WINDOW": "30",
+        "LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION": "4",
         "LOCALDROP_MDNS": "false",
         "LOCALDROP_LOG_LEVEL": "debug",
         "LOCALDROP_LOG_FORMAT": "TEXT",
@@ -42,6 +46,10 @@ def test_from_env_reads_every_supported_variable() -> None:
     assert settings.max_message_bytes == 2048
     assert settings.max_devices == 8
     assert settings.max_name_length == 12
+    assert settings.trusted_hosts == ("drop.local", "192.168.1.20", "2001:db8::1")
+    assert settings.rate_limit_requests == 25
+    assert settings.rate_limit_window_seconds == 30.0
+    assert settings.max_pending_offers_per_session == 4
     assert settings.mdns_enabled is False
     assert settings.log_level == "DEBUG"
     assert settings.log_format == "text"
@@ -65,6 +73,15 @@ def test_from_env_ignores_unknown_variables() -> None:
         ("LOCALDROP_MAX_MESSAGE_BYTES", "1"),
         ("LOCALDROP_MAX_DEVICES", "0"),
         ("LOCALDROP_MAX_NAME_LENGTH", "0"),
+        ("LOCALDROP_TRUSTED_HOSTS", "*"),
+        ("LOCALDROP_TRUSTED_HOSTS", "https://drop.local"),
+        ("LOCALDROP_RATE_LIMIT_REQUESTS", "0"),
+        ("LOCALDROP_RATE_LIMIT_REQUESTS", "nope"),
+        ("LOCALDROP_RATE_LIMIT_WINDOW", "0"),
+        ("LOCALDROP_RATE_LIMIT_WINDOW", "-2"),
+        ("LOCALDROP_RATE_LIMIT_WINDOW", "nan"),
+        ("LOCALDROP_RATE_LIMIT_WINDOW", "inf"),
+        ("LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION", "0"),
         ("LOCALDROP_LOG_LEVEL", "LOUD"),
         ("LOCALDROP_LOG_FORMAT", "xml"),
         ("LOCALDROP_HOST", ""),
@@ -117,3 +134,23 @@ def test_with_overrides_validates_and_rejects_unknown_fields() -> None:
         Settings().with_overrides(nope=True)
     with pytest.raises(ConfigurationError):
         Settings().with_overrides(port=0)
+
+
+def test_trusted_hosts_are_normalized_and_deduplicated() -> None:
+    settings = Settings(trusted_hosts=("Drop.Local", "drop.local.", "[::1]"))
+    assert settings.trusted_hosts == ("drop.local", "::1")
+    assert Settings.from_env({"LOCALDROP_TRUSTED_HOSTS": " , "}).trusted_hosts == ()
+    with pytest.raises(ConfigurationError):
+        Settings(trusted_hosts=("*",))
+    with pytest.raises(ConfigurationError):
+        Settings(trusted_hosts=("",))
+
+
+def test_host_is_canonicalized_and_rejects_wildcards() -> None:
+    assert Settings(host="LOCALHOST.").host == "localhost"
+    assert Settings(host="[::1]").host == "::1"
+    assert Settings(host="0.0.0.0").is_loopback is False
+    with pytest.raises(ConfigurationError):
+        Settings(host="*")
+    with pytest.raises(ConfigurationError):
+        Settings(host="*.local")

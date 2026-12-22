@@ -10,6 +10,7 @@ Linux, Windows and macOS.
 from __future__ import annotations
 
 import argparse
+import http.cookiejar
 import json
 import os
 import shutil
@@ -84,13 +85,40 @@ def run(
     return result.stdout.strip()
 
 
-def fetch(url: str, *, timeout: float = 5.0) -> tuple[int, dict[str, str], bytes]:
+def fetch(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    data: bytes | None = None,
+    opener: urllib.request.OpenerDirector | None = None,
+    timeout: float = 5.0,
+) -> tuple[int, dict[str, str], bytes]:
+    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    open_request = opener.open if opener is not None else urllib.request.urlopen
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            headers = {key.lower(): value for key, value in response.headers.items()}
-            return response.status, headers, response.read()
+        with open_request(request, timeout=timeout) as response:
+            response_headers = {
+                key.lower(): value for key, value in response.headers.items()
+            }
+            return response.status, response_headers, response.read()
     except urllib.error.HTTPError as exc:
-        return exc.code, {}, exc.read()
+        response_headers = {key.lower(): value for key, value in exc.headers.items()}
+        return exc.code, response_headers, exc.read()
+
+
+def error_code(body: bytes) -> str | None:
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
 
 
 def free_port() -> int:
@@ -232,6 +260,8 @@ def smoke(work_dir: Path, wheel: Path) -> None:
             raise SmokeError("dashboard was not served correctly at /")
         if not headers.get("content-security-policy", "").startswith("default-src 'self'"):
             raise SmokeError("dashboard response is missing the CSP header")
+        if "set-cookie" in headers:
+            raise SmokeError("GET / must not set a session cookie")
 
         for path, content_type, marker in STATIC_CHECKS:
             status, headers, body = fetch(f"{base_url}{path}")
@@ -241,6 +271,96 @@ def smoke(work_dir: Path, wheel: Path) -> None:
                 raise SmokeError(f"{path} content-type was {headers.get('content-type')!r}")
             if marker.encode("utf-8") not in body:
                 raise SmokeError(f"{path} is missing expected content marker {marker!r}")
+
+        # GET / must not create a device as a side effect.
+        _, _, health_body = fetch(f"{base_url}/api/health")
+        health_after_index = json.loads(health_body)
+        if health_after_index.get("devices") != {"online": 0, "total": 0}:
+            raise SmokeError(f"GET / created device state: {health_after_index.get('devices')!r}")
+
+        # Forged Host (DNS rebinding) and cross-origin requests are refused.
+        status, headers, body = fetch(
+            f"{base_url}/api/health",
+            headers={"Host": "rebind.evil.example:8000"},
+        )
+        if status != 403 or error_code(body) != "invalid_host":
+            raise SmokeError(f"forged Host returned HTTP {status} code {error_code(body)!r}")
+        if "access-control-allow-origin" in headers:
+            raise SmokeError("forged Host response included CORS headers")
+
+        status, headers, body = fetch(
+            f"{base_url}/api/session",
+            method="POST",
+            headers={"Origin": "http://evil.example"},
+        )
+        if status != 403 or error_code(body) != "invalid_origin":
+            raise SmokeError(
+                f"cross-origin session bootstrap returned HTTP {status} "
+                f"code {error_code(body)!r}"
+            )
+        if "access-control-allow-origin" in headers:
+            raise SmokeError("cross-origin rejection included CORS headers")
+
+        # Documented CLI flow: explicit bootstrap, CSRF header on mutations.
+        cookies = http.cookiejar.CookieJar()
+        session_opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(cookies)
+        )
+        status, headers, body = fetch(
+            f"{base_url}/api/session",
+            method="POST",
+            opener=session_opener,
+        )
+        if status != 200:
+            raise SmokeError(f"POST /api/session returned HTTP {status}")
+        if "set-cookie" not in headers or "HttpOnly" not in headers["set-cookie"]:
+            raise SmokeError("POST /api/session did not set an HttpOnly cookie")
+        session = json.loads(body)
+        csrf = session.get("csrf_token")
+        if not isinstance(csrf, str) or len(csrf) < 40:
+            raise SmokeError("POST /api/session did not return a CSRF token")
+        if session.get("device", {}).get("is_self") is not True:
+            raise SmokeError("POST /api/session did not return the calling device")
+
+        status, headers, body = fetch(
+            f"{base_url}/api/device/name",
+            method="POST",
+            opener=session_opener,
+            headers={"Content-Type": "application/json"},
+            data=b'{"name":"Smoke Test"}',
+        )
+        if status != 403 or error_code(body) != "csrf_missing":
+            raise SmokeError(
+                f"mutation without CSRF returned HTTP {status} code {error_code(body)!r}"
+            )
+
+        status, headers, body = fetch(
+            f"{base_url}/api/device/name",
+            method="POST",
+            opener=session_opener,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://evil.example",
+                "X-CSRF-Token": csrf,
+            },
+            data=b'{"name":"Smoke Test"}',
+        )
+        if status != 403 or error_code(body) != "invalid_origin":
+            raise SmokeError(
+                f"cross-origin mutation returned HTTP {status} code {error_code(body)!r}"
+            )
+
+        status, headers, body = fetch(
+            f"{base_url}/api/device/name",
+            method="POST",
+            opener=session_opener,
+            headers={"Content-Type": "application/json", "X-CSRF-Token": csrf},
+            data=b'{"name":"Smoke Test"}',
+        )
+        if status != 200 or json.loads(body).get("device", {}).get("name") != "Smoke Test":
+            raise SmokeError(f"authenticated rename returned HTTP {status}")
+        if "access-control-allow-origin" in headers:
+            raise SmokeError("API response included CORS headers")
     except Exception as exc:
         terminate(process)
         if isinstance(exc, SmokeError):

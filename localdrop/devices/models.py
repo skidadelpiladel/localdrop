@@ -7,7 +7,7 @@ handle that other clients are allowed to see.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Final
@@ -26,6 +26,7 @@ class Device:
 
     device_id: str
     session_id: str
+    csrf_token: str = field(repr=False)
     display_name: str
     status: DeviceStatus
     created_at: datetime
