@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7.0.1
@@ -31,6 +31,37 @@ jobs:
       - run: uv run --no-sync pytest
       - run: uv run --no-sync ruff check .
 
+  # Hosted macOS runners have limited availability. Running all four Python
+  # versions in one job still covers the full macOS range without allocating
+  # five macOS runners per push. This job also builds and smoke-tests the wheel.
+  macos:
+    name: macOS tests (Python 3.11-3.14) and package
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Run tests and lint on Python 3.11-3.14
+        shell: bash
+        run: |
+          set -euo pipefail
+          for version in 3.11 3.12 3.13 3.14; do
+            echo "::group::Python $version"
+            uv sync --extra dev --python "$version"
+            uv run --no-sync pytest
+            uv run --no-sync ruff check .
+            echo "::endgroup::"
+          done
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+      - name: Smoke-test installed wheel
+        run: python scripts/smoke_installed.py
+
   package:
     name: package and install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -38,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-python@v7.1.0
