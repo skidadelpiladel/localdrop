@@ -28,16 +28,68 @@ def test_storage_temp_is_exclusive_and_finalization_is_atomic(tmp_path: Path) ->
         storage.finalize(transfer_id, "safe.txt")
 
 
+def test_storage_validates_ids_at_every_boundary(tmp_path: Path) -> None:
+    storage = StorageRoot(tmp_path / "inbox")
+    outside = tmp_path / "escape.part"
+    outside.write_bytes(b"keep")
+    malformed = ("../escape", "../../escape", "x", "a" * 65, "bad/id")
+    for transfer_id in malformed:
+        with pytest.raises(ValidationError):
+            storage.temporary(transfer_id)
+        with pytest.raises(ValidationError):
+            storage.open_temporary(transfer_id)
+        with pytest.raises(ValidationError):
+            storage.finalize(transfer_id, "safe.txt")
+        with pytest.raises(ValidationError):
+            storage.discard(transfer_id)
+    assert outside.read_bytes() == b"keep"
+    assert not (tmp_path / "safe.txt").exists()
+    assert not (tmp_path / "inbox").exists()
+
+
 def test_transfer_requires_receiver_approval_and_checks_ownership(tmp_path: Path) -> None:
     async def run() -> None:
         manager = TransferManager(StorageRoot(tmp_path), max_concurrent=1)
-        first = await manager.offer("sender", "receiver", "report.txt", 10)
+        first = await manager.offer("sender", "receiver", "report.txt", 4)
         with pytest.raises(TransferError):
             await manager.complete(first.id, "sender")
         with pytest.raises(TransferError):
             await manager.approve(first.id, "other")
+        with manager.storage.open_temporary(first.id) as stream:
+            stream.write(b"data")
         assert (await manager.approve(first.id, "receiver")).status is TransferStatus.APPROVED
         assert (await manager.complete(first.id, "sender")).status is TransferStatus.COMPLETED
+
+    asyncio.run(run())
+
+
+def test_complete_requires_existing_correctly_sized_temporary_file(tmp_path: Path) -> None:
+    async def run() -> None:
+        manager = TransferManager(StorageRoot(tmp_path))
+        missing = await manager.offer("sender", "receiver", "missing.txt", 3)
+        await manager.approve(missing.id, "receiver")
+        with pytest.raises(TransferError):
+            await manager.complete(missing.id, "sender")
+        assert missing.status is TransferStatus.APPROVED
+        assert not (tmp_path / "missing.txt").exists()
+
+        wrong_size = await manager.offer("sender", "receiver", "wrong.txt", 3)
+        await manager.approve(wrong_size.id, "receiver")
+        with manager.storage.open_temporary(wrong_size.id) as stream:
+            stream.write(b"no")
+        with pytest.raises(TransferError):
+            await manager.complete(wrong_size.id, "sender")
+        assert wrong_size.status is TransferStatus.APPROVED
+        assert not (tmp_path / "wrong.txt").exists()
+
+        interrupted = await manager.offer("sender", "receiver", "partial.txt", 3)
+        await manager.approve(interrupted.id, "receiver")
+        with manager.storage.open_temporary(interrupted.id) as stream:
+            stream.write(b"x")
+        with pytest.raises(TransferError):
+            await manager.complete(interrupted.id, "sender")
+        assert interrupted.status is TransferStatus.APPROVED
+        assert not (tmp_path / "partial.txt").exists()
 
     asyncio.run(run())
 

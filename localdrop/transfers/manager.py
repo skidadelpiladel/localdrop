@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
 
-from localdrop.errors import TransferError
+from localdrop.errors import StorageError, TransferError
 from localdrop.transfers.storage import StorageRoot
 from localdrop.transfers.validation import new_transfer_id, validate_filename
 
@@ -113,6 +113,12 @@ class TransferManager:
             transfer = self._owned(transfer_id, actor_id, "sender")
             if transfer.status is not TransferStatus.APPROVED:
                 raise TransferError("transfer was not approved")
+            try:
+                self.storage.finalize(
+                    transfer.id, transfer.filename, expected_size=transfer.size_bytes
+                )
+            except StorageError as exc:
+                raise TransferError("transfer file could not be finalized") from exc
             transfer.status = TransferStatus.COMPLETED
             return transfer
 
