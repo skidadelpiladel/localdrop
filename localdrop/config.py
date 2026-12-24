@@ -99,7 +99,7 @@ class Settings:
     rate_limit_requests: int = 120
     #: Sliding window for the per-client request limiter, in seconds.
     rate_limit_window_seconds: float = 60.0
-    #: Per-session cap on pending transfer offers (enforced once offers exist).
+    #: Per-session cap on pending transfer offers.
     max_pending_offers_per_session: int = 8
     transfer_root: str = "~/LocalDrop"
     max_file_size_bytes: int = 2_147_483_648
@@ -243,9 +243,7 @@ class Settings:
             max_name_length=_read_int(env, "LOCALDROP_MAX_NAME_LENGTH", 32),
             trusted_hosts=_read_list(env, "LOCALDROP_TRUSTED_HOSTS"),
             rate_limit_requests=_read_int(env, "LOCALDROP_RATE_LIMIT_REQUESTS", 120),
-            rate_limit_window_seconds=_read_float(
-                env, "LOCALDROP_RATE_LIMIT_WINDOW", 60.0
-            ),
+            rate_limit_window_seconds=_read_float(env, "LOCALDROP_RATE_LIMIT_WINDOW", 60.0),
             max_pending_offers_per_session=_read_int(
                 env, "LOCALDROP_MAX_PENDING_OFFERS_PER_SESSION", 8
             ),

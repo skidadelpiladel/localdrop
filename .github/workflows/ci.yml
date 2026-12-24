@@ -30,6 +30,7 @@ jobs:
       - run: uv sync --extra dev --python ${{ matrix.python-version }}
       - run: uv run --no-sync pytest
       - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
 
   # Hosted macOS runners have limited availability. Running all four Python
   # versions in one job still covers the full macOS range without allocating
@@ -55,6 +56,7 @@ jobs:
             uv sync --extra dev --python "$version"
             uv run --no-sync pytest
             uv run --no-sync ruff check .
+            uv run --no-sync ruff format --check .
             echo "::endgroup::"
           done
       - name: Build sdist and wheel

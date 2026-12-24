@@ -3,8 +3,9 @@
 ## Scope
 
 The 0.1 backend includes device presence, the Milestone 2 network security
-baseline, and secure HTTP transfer endpoints. Transfer and session state are
-in-memory; the browser transfer interface is not implemented.
+baseline, secure HTTP transfer endpoints, and the M5 browser transfer
+interface. Transfer metadata and session state are in-memory; completed files
+are written under `LOCALDROP_TRANSFER_ROOT`.
 
 ## Module map
 
@@ -219,11 +220,17 @@ CSRF checks from `SecurityMiddleware`.
 `GET /api/transfers` derives the viewer from the session cookie and returns at
 most 100 newest incoming/outgoing records with only the counterpart's public
 device ID and display name. The vanilla dashboard polls every three seconds
-while visible, avoids overlapping list calls, and refreshes when the tab becomes
-visible. It does not add transfer events to the WebSocket protocol. The sender
-keeps the selected `File` in page memory and starts one XMLHttpRequest upload
-when polling observes approval; browser upload progress comes from XHR events.
-Receivers must explicitly accept and later explicitly click Download.
+while visible, queues at most one follow-up refresh instead of overlapping list
+calls, and refreshes when the tab becomes visible. It does not add transfer
+events to the WebSocket protocol. The sender keeps the selected `File` in page
+memory and starts one XMLHttpRequest upload when polling observes approval;
+browser upload progress comes from XHR events and is shown while the upload is
+active. Rows cover pending, approved, uploading, completed, rejected, and
+cancelled states, render with a content signature so idle polling does not
+rebuild focused buttons, and clear when the session is replaced. An outgoing
+offer whose page-memory file was lost on reload is labeled so the sender can
+cancel and recreate it. Receivers must explicitly accept and later explicitly
+click Download.
 
 Uploads stream raw request-body chunks into an exclusive `.part` file. The
 server enforces the offer size while reading, removes temporary data on failed
@@ -293,8 +300,8 @@ implemented.
   restart or an explicit trusted host. The rate limiter and session table are
   in-process only, so run a single worker; `X-Forwarded-For` and similar
   headers are not trusted.
-- Display names are measured in Unicode characters, while filenames (future)
-  are measured in UTF-8 bytes for filesystem compatibility.
+- Display names are measured in Unicode characters, while filenames are
+  measured in UTF-8 bytes for filesystem compatibility.
 - Actual behavior is tested on Linux, Windows, and macOS via CI, with fakes for
   mDNS. Real multicast, firewall prompts, and local-network permission dialogs
   have not been verified on every OS/network combination.

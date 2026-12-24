@@ -129,8 +129,7 @@ class ConnectionHub:
                 },
                 "device": {**device.public_view(), "is_self": True},
                 "devices": [
-                    {**entry, "is_self": entry["id"] == connection.device_id}
-                    for entry in devices
+                    {**entry, "is_self": entry["id"] == connection.device_id} for entry in devices
                 ],
             },
         )

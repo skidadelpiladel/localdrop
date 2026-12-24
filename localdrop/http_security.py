@@ -189,9 +189,7 @@ class SecurityMiddleware:
         decision = self._limiter.check(_client_key(scope))
         if not decision.allowed:
             if scope_type == "websocket":
-                await _close_websocket(
-                    send, code=WS_CLOSE_RATE_LIMITED, reason="rate limited"
-                )
+                await _close_websocket(send, code=WS_CLOSE_RATE_LIMITED, reason="rate limited")
             else:
                 retry_after = str(max(1, math.ceil(decision.retry_after)))
                 await _send_json_error(
@@ -204,11 +202,7 @@ class SecurityMiddleware:
             return
 
         host_values = headers.getlist("host")
-        host = (
-            self._policy.validate_host_header(host_values[0])
-            if len(host_values) == 1
-            else None
-        )
+        host = self._policy.validate_host_header(host_values[0]) if len(host_values) == 1 else None
         if host is None:
             if scope_type == "websocket":
                 await _close_websocket(send, code=WS_CLOSE_FORBIDDEN, reason="invalid host")
@@ -235,16 +229,13 @@ class SecurityMiddleware:
                 or origin_raw is None
                 or not self._policy.validate_origin_header(origin_raw, host)
             ):
-                await _close_websocket(
-                    send, code=WS_CLOSE_FORBIDDEN, reason="invalid origin"
-                )
+                await _close_websocket(send, code=WS_CLOSE_FORBIDDEN, reason="invalid origin")
                 return
             await self.app(scope, receive, send)
             return
 
         if origin_invalid or (
-            origin_raw is not None
-            and not self._policy.validate_origin_header(origin_raw, host)
+            origin_raw is not None and not self._policy.validate_origin_header(origin_raw, host)
         ):
             await _send_json_error(
                 send,
@@ -312,9 +303,9 @@ async def _send_json_error(
     message: str,
     extra_headers: list[tuple[bytes, bytes]] | None = None,
 ) -> None:
-    body = json.dumps(
-        {"error": {"code": code, "message": message}}, separators=(",", ":")
-    ).encode("utf-8")
+    body = json.dumps({"error": {"code": code, "message": message}}, separators=(",", ":")).encode(
+        "utf-8"
+    )
     headers = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode("ascii")),

@@ -84,9 +84,7 @@ def test_normalize_host_rejects_malformed_or_wildcard_values(raw: str) -> None:
         ("DROP.LOCAL:9000", ("drop.local", 9000)),
     ],
 )
-def test_parse_host_header_accepts_valid_values(
-    raw: str, expected: tuple[str, int]
-) -> None:
+def test_parse_host_header_accepts_valid_values(raw: str, expected: tuple[str, int]) -> None:
     parsed = parse_host_header(raw)
     assert parsed is not None
     assert (parsed.host, parsed.port) == expected
@@ -182,9 +180,7 @@ def test_policy_allows_loopback_bind_and_configured_hosts() -> None:
     ):
         parsed = policy.validate_host_header(raw)
         assert parsed is not None, raw
-        assert policy.validate_origin_header(
-            f"http://{raw}", parsed
-        )
+        assert policy.validate_origin_header(f"http://{raw}", parsed)
 
     for raw in (
         None,
@@ -367,9 +363,7 @@ def test_configured_lan_hostname_and_origin_work(monkeypatch: pytest.MonkeyPatch
 
     with make_client(app, base_url="http://192.168.1.50:8000") as lan_client:
         assert lan_client.get("/api/health").status_code == 200
-        response = lan_client.post(
-            "/api/session", headers={"Origin": "http://192.168.1.50:8000"}
-        )
+        response = lan_client.post("/api/session", headers={"Origin": "http://192.168.1.50:8000"})
         assert response.status_code == 200
 
     with make_client(app, base_url="http://drop.local:8000") as named_client:
@@ -533,28 +527,34 @@ def test_ws_requires_matching_host_and_origin(client: TestClient) -> None:
         pass
     assert info.value.code == WS_CLOSE_FORBIDDEN
 
-    with pytest.raises(WebSocketDisconnect) as info, ws_connect(
-        client, origin="http://evil.example"
+    with (
+        pytest.raises(WebSocketDisconnect) as info,
+        ws_connect(client, origin="http://evil.example"),
     ):
         pass
     assert info.value.code == WS_CLOSE_FORBIDDEN
 
-    with pytest.raises(WebSocketDisconnect) as info, ws_connect(
-        client, origin="http://localhost:8000"
+    with (
+        pytest.raises(WebSocketDisconnect) as info,
+        ws_connect(client, origin="http://localhost:8000"),
     ):
         pass
     assert info.value.code == WS_CLOSE_FORBIDDEN
 
-    with pytest.raises(WebSocketDisconnect) as info, ws_connect(
-        client,
-        host="evil.example:8000",
-        origin="http://evil.example:8000",
+    with (
+        pytest.raises(WebSocketDisconnect) as info,
+        ws_connect(
+            client,
+            host="evil.example:8000",
+            origin="http://evil.example:8000",
+        ),
     ):
         pass
     assert info.value.code == WS_CLOSE_FORBIDDEN
 
-    with pytest.raises(WebSocketDisconnect) as info, ws_connect(
-        client, host="127.0.0.1:9999", origin="http://127.0.0.1:9999"
+    with (
+        pytest.raises(WebSocketDisconnect) as info,
+        ws_connect(client, host="127.0.0.1:9999", origin="http://127.0.0.1:9999"),
     ):
         pass
     assert info.value.code == WS_CLOSE_FORBIDDEN

@@ -287,9 +287,7 @@ def test_run_sweeper_cancels_cleanly() -> None:
     _, manager, hub = make_world()
 
     async def scenario() -> None:
-        task = asyncio.create_task(
-            run_sweeper(settings=SETTINGS, manager=manager, hub=hub)
-        )
+        task = asyncio.create_task(run_sweeper(settings=SETTINGS, manager=manager, hub=hub))
         await asyncio.sleep(0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

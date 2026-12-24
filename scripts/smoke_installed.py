@@ -98,9 +98,7 @@ def fetch(
     open_request = opener.open if opener is not None else urllib.request.urlopen
     try:
         with open_request(request, timeout=timeout) as response:
-            response_headers = {
-                key.lower(): value for key, value in response.headers.items()
-            }
+            response_headers = {key.lower(): value for key, value in response.headers.items()}
             return response.status, response_headers, response.read()
     except urllib.error.HTTPError as exc:
         response_headers = {key.lower(): value for key, value in exc.headers.items()}
@@ -249,9 +247,7 @@ def smoke(work_dir: Path, wheel: Path) -> None:
     try:
         health = wait_for_health(base_url, process, server_log)
         if health.get("version") != expected_version:
-            raise SmokeError(
-                f"health version {health.get('version')!r} != {expected_version!r}"
-            )
+            raise SmokeError(f"health version {health.get('version')!r} != {expected_version!r}")
         if health.get("service") != "LocalDrop":
             raise SmokeError(f"unexpected service name: {health.get('service')!r}")
 
@@ -295,17 +291,14 @@ def smoke(work_dir: Path, wheel: Path) -> None:
         )
         if status != 403 or error_code(body) != "invalid_origin":
             raise SmokeError(
-                f"cross-origin session bootstrap returned HTTP {status} "
-                f"code {error_code(body)!r}"
+                f"cross-origin session bootstrap returned HTTP {status} code {error_code(body)!r}"
             )
         if "access-control-allow-origin" in headers:
             raise SmokeError("cross-origin rejection included CORS headers")
 
         # Documented CLI flow: explicit bootstrap, CSRF header on mutations.
         cookies = http.cookiejar.CookieJar()
-        session_opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(cookies)
-        )
+        session_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
         status, headers, body = fetch(
             f"{base_url}/api/session",
             method="POST",

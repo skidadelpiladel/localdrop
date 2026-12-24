@@ -10,9 +10,7 @@ from localdrop.security import SESSION_COOKIE
 from tests.conftest import create_session, extra_client
 
 
-def test_index_serves_the_dashboard_without_side_effects(
-    client: TestClient, runtime
-) -> None:
+def test_index_serves_the_dashboard_without_side_effects(client: TestClient, runtime) -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
@@ -149,6 +147,29 @@ def test_static_assets_are_served(client: TestClient) -> None:
     icon = client.get("/static/favicon.svg")
     assert icon.status_code == 200
     assert icon.headers["content-type"].startswith("image/svg+xml")
+
+
+def test_dashboard_ships_the_transfer_interface_contract(client: TestClient) -> None:
+    html = client.get("/").text
+    for identifier in (
+        "send-form",
+        "transfer-device",
+        "transfer-file",
+        "file-summary",
+        "send-button",
+        "transfer-list",
+        "transfer-empty",
+        "transfer-error",
+    ):
+        assert f'id="{identifier}"' in html
+
+    script = client.get("/static/js/app.js").text
+    for endpoint in ("/api/transfers", "/approve", "/reject", "/cancel", "/upload", "/download"):
+        assert endpoint in script
+    assert "X-CSRF-Token" in script
+    # Untrusted filenames and peer names must never reach HTML sinks.
+    for unsafe in (".innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert unsafe not in script
 
 
 @pytest.mark.parametrize(

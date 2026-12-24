@@ -1,8 +1,7 @@
-"""Validation for future file transfers.
+"""Validation for file transfers.
 
 Nothing here performs I/O. The rules are intentionally conservative because
-filenames will eventually be written to disk on three different operating
-systems.
+filenames are written to disk on three different operating systems.
 """
 
 from __future__ import annotations
@@ -31,8 +30,8 @@ _WINDOWS_RESERVED: Final = frozenset(
 def new_transfer_id() -> str:
     """Return an unguessable transfer identifier.
 
-    Future transfers must be authorised by knowledge of this identifier plus an
-    explicit receiver approval; it is never derived from a filename or counter.
+    Transfers are authorised by knowledge of this identifier plus an explicit
+    receiver approval; it is never derived from a filename or counter.
     """
     return secrets.token_urlsafe(TRANSFER_ID_BYTES)
 

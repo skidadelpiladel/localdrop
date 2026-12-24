@@ -1,12 +1,12 @@
 # LocalDrop
 
-AirDrop-like local network file sharing through a browser. **Version 0.1.0** is
-the initial foundation: a dark, responsive device-presence dashboard with
-WebSocket updates, heartbeat-based staleness detection, and mDNS service
-advertisement.
+AirDrop-like local network file sharing through a browser. **Version 0.1.0**
+provides a dark, responsive dashboard for nearby devices and explicit,
+CSRF-protected file transfers, with WebSocket presence updates,
+heartbeat-based staleness detection, and mDNS service advertisement.
 
-> HTTP transfer endpoints require receiver approval before upload. Transfer state
-> is in-memory and is lost when the server restarts.
+> Transfers require receiver approval before upload. Transfer metadata and
+> sessions are in-memory and are lost when the server restarts.
 
 ## Requirements
 
@@ -138,6 +138,16 @@ advertisement, pass `--no-mdns` or set `LOCALDROP_MDNS=false`.
   Renames are sent to `POST /api/device/name` with the CSRF token.
 - The connection pill reflects live WebSocket state and reconnects with backoff;
   an expired session is re-bootstrapped explicitly.
+- Send a file to an online device by choosing the device and file; the file
+  name, size, and offer state are shown before the receiver decides.
+- Incoming offers require explicit Accept or Reject. The sender uploads only
+  after approval, with upload progress, and receivers explicitly download
+  completed files.
+- Transfer state polls every three seconds while the page is visible and
+  refreshes on visibility changes; pending, approved, uploading, completed,
+  rejected, and cancelled states are shown without reloading.
+- Polling avoids overlapping requests, keeps unchanged transfer rows stable,
+  and clears stale transfer UI when the session is replaced.
 - Fully responsive, dark theme, keyboard accessible, no external assets or CSS
   framework, and no placeholder or fake device data.
 
@@ -258,6 +268,7 @@ GitHub Actions runs tests and lint on Linux, Windows, and macOS for Python
 ```bash
 uv run pytest
 uv run ruff check .
+uv run ruff format --check .
 ```
 
 The suite uses Starlette's in-process `TestClient`, a fake clock, and fake
@@ -276,15 +287,17 @@ Development only: `pytest`, `httpx`, `ruff`.
 
 ## Known limitations
 
-- Browser transfers are integrated; queues and QR pairing are not implemented.
+- File queues, resumable uploads, and QR pairing are not implemented.
 - Presence and sessions are in-memory only; a server restart forgets all devices,
   sessions, and CSRF tokens. Open dashboards recover by calling
   `POST /api/session` again.
-- Transfers, offers, and approval state are in-memory and disappear on restart.
+- Transfer metadata and offers are in-memory and disappear on restart; completed
+  files remain under `LOCALDROP_TRANSFER_ROOT` and are not cleaned up
+  automatically.
 - Transfer polling pauses while the page is hidden; a sender must keep the
   selected file in the current page to upload after approval. A reload loses
   that browser-held file selection, although server-side offers remain until
-  restart.
+  restart and can be cancelled.
 - The rate limiter and session table are in-process only; run a single worker
   process. Forwarded headers such as `X-Forwarded-For` are not trusted.
 - Trusted LAN hostnames/IPs are resolved at startup. If interface addresses

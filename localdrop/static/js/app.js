@@ -53,8 +53,11 @@
     recovering: false,
     transfers: [],
     polling: false,
+    pendingFiles: new Map(),
     uploadStarted: new Set(),
-    pollTimer: null,
+    activeUploads: new Set(),
+    transferSignature: "",
+    pollQueued: false,
   };
 
   const cards = new Map();
@@ -216,13 +219,44 @@
     const data = await response.json().catch(() => ({}));
     if (response.status === 409 && data.error?.code === "no_session") {
       state.csrfToken = null;
+      resetTransfers();
       recoverSession();
     }
-    if (!response.ok) throw new Error(data.error?.message || "Transfer request failed.");
+    if (!response.ok) {
+      const error = new Error(data.error?.message || "Transfer request failed.");
+      error.code = data.error?.code || "request_failed";
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
 
+  function transferStatusLabel(transfer) {
+    if (state.activeUploads.has(transfer.id)) return "Uploading";
+    if (transfer.status === "pending") {
+      return transfer.direction === "incoming" ? "Waiting for your approval" : "Waiting for approval";
+    }
+    if (transfer.status === "approved") {
+      if (transfer.direction === "incoming") return "Approved · waiting for sender";
+      return state.pendingFiles.has(transfer.id)
+        ? "Approved"
+        : "Approved · file selection lost on reload";
+    }
+    if (transfer.status === "completed") return "Completed";
+    if (transfer.status === "rejected") return "Rejected";
+    if (transfer.status === "cancelled") return "Cancelled";
+    return String(transfer.status || "Unknown");
+  }
+
   function renderTransfers() {
+    const signature = JSON.stringify({
+      transfers: state.transfers,
+      activeUploads: Array.from(state.activeUploads),
+      pendingFiles: state.transfers.filter((transfer) => state.pendingFiles.has(transfer.id)).map((transfer) => transfer.id),
+    });
+    if (signature === state.transferSignature) return;
+    state.transferSignature = signature;
+
     els.transferList.replaceChildren();
     els.transferEmpty.hidden = state.transfers.length > 0;
     for (const transfer of state.transfers) {
@@ -231,72 +265,161 @@
       const title = document.createElement("strong");
       title.textContent = transfer.filename;
       const detail = document.createElement("span");
-      detail.textContent = `${transfer.direction === "incoming" ? "From" : "To"} ${transfer.peer.name} · ${formatSize(transfer.size_bytes)} · ${transfer.status}`;
+      detail.textContent = `${transfer.direction === "incoming" ? "From" : "To"} ${transfer.peer.name} · ${formatSize(transfer.size_bytes)} · ${transferStatusLabel(transfer)}`;
       const actions = document.createElement("div");
       actions.className = "transfer-actions";
       row.append(title, detail, actions);
-      const button = (label, action) => {
+      const button = (label, action, keepEnabled = false) => {
         const node = document.createElement("button");
         node.className = "button";
         node.type = "button";
         node.textContent = label;
         node.addEventListener("click", async () => {
           node.disabled = true;
-          try { await action(); await pollTransfers(); }
-          catch (error) { showTransferError(error.message); node.disabled = false; }
+          try {
+            await action();
+            showTransferError("");
+            await pollTransfers();
+            if (keepEnabled && node.isConnected) node.disabled = false;
+          } catch (error) {
+            reportTransferError(error);
+            node.disabled = false;
+          }
         });
         actions.append(node);
       };
       if (transfer.direction === "incoming" && transfer.status === "pending") {
         button("Accept", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/approve`, "POST"));
         button("Reject", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/reject`, "POST"));
-      } else if (transfer.direction === "outgoing" && ["pending", "approved"].includes(transfer.status)) {
+      } else if (
+        transfer.direction === "outgoing" &&
+        ["pending", "approved"].includes(transfer.status) &&
+        !state.activeUploads.has(transfer.id)
+      ) {
         button("Cancel", () => transferRequest(`/api/transfers/${encodeURIComponent(transfer.id)}/cancel`, "POST"));
       } else if (transfer.direction === "incoming" && transfer.status === "completed") {
-        button("Download", () => { window.location.assign(`/api/transfers/${encodeURIComponent(transfer.id)}/download`); });
+        button("Download", () => { window.location.assign(`/api/transfers/${encodeURIComponent(transfer.id)}/download`); }, true);
       }
-      if (state.uploadStarted.has(transfer.id)) detail.textContent += " · Uploading";
       els.transferList.append(row);
     }
   }
 
   function showTransferError(message) { els.transferError.textContent = message || "Transfer failed."; }
 
+  function reportTransferError(error) {
+    if (error && error.code === "no_session") return;
+    showTransferError((error && error.message) || "Transfer failed.");
+  }
+
+  function resetTransfers() {
+    state.transfers = [];
+    state.pendingFiles.clear();
+    state.uploadStarted.clear();
+    state.activeUploads.clear();
+    state.transferSignature = "";
+    els.transferStatus.textContent = "Ready";
+    renderTransfers();
+  }
+
+  function finishUpload(transferId) {
+    state.activeUploads.delete(transferId);
+    els.transferStatus.textContent = state.activeUploads.size > 0 ? "Uploading…" : "Ready";
+    renderTransfers();
+  }
+
   async function uploadApproved(transfer) {
-    if (transfer.direction !== "outgoing" || transfer.status !== "approved" || state.uploadStarted.has(transfer.id)) return;
-    const file = state.pendingFiles?.get(transfer.id);
+    const transferId = transfer.id;
+    if (
+      transfer.direction !== "outgoing" ||
+      transfer.status !== "approved" ||
+      state.uploadStarted.has(transferId)
+    ) {
+      return;
+    }
+    const file = state.pendingFiles.get(transferId);
     if (!file) return;
-    state.uploadStarted.add(transfer.id);
+
+    state.uploadStarted.add(transferId);
+    state.activeUploads.add(transferId);
+    els.transferStatus.textContent = "Uploading 0%";
+    renderTransfers();
+
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `/api/transfers/${encodeURIComponent(transfer.id)}/upload`);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader("X-CSRF-Token", state.csrfToken);
-    xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) els.transferStatus.textContent = `Uploading ${Math.round(event.loaded / event.total * 100)}%`;
-    });
-    xhr.addEventListener("load", () => {
-      state.pendingFiles.delete(transfer.id);
-      let result = {};
-      try { result = JSON.parse(xhr.responseText); } catch { result = {}; }
-      if (xhr.status === 409 && result.error?.code === "no_session") recoverSession();
-      if (xhr.status < 200 || xhr.status >= 300) showTransferError(result.error?.message || "Upload failed. Create a new offer to retry.");
-      els.transferStatus.textContent = "Ready";
-      pollTransfers();
-    });
-    xhr.addEventListener("error", () => { state.pendingFiles.delete(transfer.id); showTransferError("Upload interrupted. Create a new offer to retry."); });
-    xhr.send(file);
+    let settled = false;
+    let result = {};
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      state.pendingFiles.delete(transferId);
+      finishUpload(transferId);
+    };
+
+    try {
+      xhr.open("PUT", `/api/transfers/${encodeURIComponent(transferId)}/upload`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader("X-CSRF-Token", state.csrfToken);
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          els.transferStatus.textContent = `Uploading ${Math.round((event.loaded / event.total) * 100)}%`;
+        }
+      });
+      xhr.addEventListener("load", () => {
+        try { result = JSON.parse(xhr.responseText); } catch { result = {}; }
+        const succeeded = xhr.status >= 200 && xhr.status < 300;
+        if (succeeded && result.transfer && typeof result.transfer.id === "string") {
+          state.transfers = state.transfers.map((entry) =>
+            entry.id === transferId ? { ...entry, ...result.transfer } : entry
+          );
+        }
+        cleanup();
+        if (xhr.status === 409 && result.error?.code === "no_session") {
+          state.csrfToken = null;
+          resetTransfers();
+          recoverSession();
+          return;
+        }
+        if (!succeeded) {
+          showTransferError(result.error?.message || "Upload failed. Create a new offer to retry.");
+          return;
+        }
+        pollTransfers();
+      });
+      xhr.addEventListener("error", () => {
+        cleanup();
+        showTransferError("Upload interrupted. Create a new offer to retry.");
+      });
+      xhr.addEventListener("abort", () => {
+        cleanup();
+        showTransferError("Upload cancelled. Create a new offer to retry.");
+      });
+      xhr.send(file);
+    } catch {
+      cleanup();
+      showTransferError("Could not start the upload. Create a new offer to retry.");
+    }
   }
 
   async function pollTransfers() {
-    if (state.polling || document.visibilityState !== "visible" || !state.csrfToken) return;
+    if (state.polling) {
+      state.pollQueued = true;
+      return;
+    }
+    if (document.visibilityState !== "visible" || !state.csrfToken) return;
     state.polling = true;
     try {
       const data = await transferRequest("/api/transfers");
       state.transfers = Array.isArray(data.transfers) ? data.transfers : [];
       renderTransfers();
       for (const transfer of state.transfers) await uploadApproved(transfer);
-    } catch (error) { showTransferError(error.message); }
-    finally { state.polling = false; }
+    } catch (error) {
+      reportTransferError(error);
+    } finally {
+      state.polling = false;
+      if (state.pollQueued) {
+        state.pollQueued = false;
+        pollTransfers();
+      }
+    }
   }
 
   async function createOffer(event) {
@@ -307,10 +430,11 @@
     showTransferError("");
     try {
       const result = await transferRequest("/api/transfers", "POST", { receiver_id: els.transferDevice.value, filename: file.name, size_bytes: file.size });
-      state.pendingFiles ||= new Map();
       state.pendingFiles.set(result.transfer.id, file);
+      els.transferFile.value = "";
+      els.fileSummary.textContent = "Choose a file to see its size.";
       await pollTransfers();
-    } catch (error) { showTransferError(error.message); }
+    } catch (error) { reportTransferError(error); }
     finally { updateSendButton(); }
   }
 
@@ -403,6 +527,7 @@
           (data && data.error && data.error.message) || "Could not save your name.";
         if (response.status === 409) {
           state.csrfToken = null;
+          resetTransfers();
           toast("Session expired. Reconnecting…", "error");
           recoverSession();
         } else {
@@ -465,6 +590,7 @@
         renderDevices();
         renderSelf();
         startPing();
+        pollTransfers();
         break;
       }
 
@@ -544,6 +670,7 @@
       await bootstrapSession();
       state.reconnectAttempt = 0;
       connect();
+      pollTransfers();
     } catch (error) {
       if (error && error.status === 503) {
         setConnection("offline", "Device limit reached");
@@ -565,6 +692,7 @@
       // The session cookie is unknown to this server (usually after a restart).
       // Bootstrap a fresh explicit session instead of looping with the stale one.
       state.csrfToken = null;
+      resetTransfers();
       setConnection("offline", "Session expired");
       recoverSession();
       return;
@@ -634,6 +762,7 @@
     if (!data || typeof data.csrf_token !== "string" || !data.device) {
       throw new Error("Invalid session response from server.");
     }
+    if (state.selfId !== null && state.selfId !== data.device.id) resetTransfers();
     state.csrfToken = data.csrf_token;
     applySelf(data.device);
     return data;
@@ -738,6 +867,7 @@
     }
     await loadInitial();
     connect();
+    pollTransfers();
   }
 
   loadLanAddresses();

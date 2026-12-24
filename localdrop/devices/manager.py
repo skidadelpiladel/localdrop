@@ -119,9 +119,7 @@ class DeviceManager:
                     return self._devices[existing_id], False
 
             if len(self._devices) >= self._settings.max_devices:
-                raise DeviceLimitReached(
-                    f"device limit of {self._settings.max_devices} reached"
-                )
+                raise DeviceLimitReached(f"device limit of {self._settings.max_devices} reached")
 
             device = self._create(now)
             logger.info("device.registered", extra={"device_id": device.device_id})
